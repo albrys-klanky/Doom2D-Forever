@@ -1,0 +1,23 @@
+[
+  {
+    "name": "root",
+    "root": true,
+    "reaches": ["exp_start", "exp_mem", "exp_alloc", "exp_free"]
+  },
+  {
+    "name": "exp_start",
+    "export": "_start"
+  },
+  {
+    "name": "exp_mem",
+    "export": "memory"
+  },
+  {
+    "name": "exp_alloc",
+    "export": "wasiAlloc"
+  },
+  {
+    "name": "exp_free",
+    "export": "wasiFree"
+  }
+]

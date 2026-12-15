@@ -393,21 +393,19 @@ begin
 end;
 
 
-function DevOpen (var f: TTextRec): Integer;
+procedure DevOpen (var f: TTextRec);
 begin
   f.userData[udX] := 0;
   f.userData[udWasCR] := 0;
   f.bufPos := 0;
   f.bufEnd := 0;
-  result := 0;
 end;
 
-function DevInOut (var f: TTextRec): Integer;
+procedure DevInOut (var f: TTextRec);
 var
   buf: PChar;
   sz: Integer;
 begin
-  result := 0;
   buf := Pointer(f.BufPtr);
   sz := f.BufPos;
   if sz > 0 then ProcessOutput(f, buf, sz);
@@ -415,14 +413,13 @@ begin
   f.bufEnd := 0;
 end;
 
-function DevFlush (var f: TTextRec): Integer;
+procedure DevFlush (var f: TTextRec);
 begin
-  result := DevInOut(f);
+  DevInOut(f);
 end;
 
-function DevClose (var f: TTextRec): Integer;
+procedure DevClose (var f: TTextRec);
 begin
-  result := 0;
 end;
 
 

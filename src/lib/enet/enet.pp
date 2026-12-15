@@ -36,6 +36,10 @@
   {$IFDEF DARWIN}
     {$LINKLIB libenet}
     {$DEFINE libraryENet := cdecl; external}
+  {$ELSE}
+    {$IFDEF CPUWASM32}
+      {$DEFINE libraryENet := cdecl; external}
+    {$ENDIF}
   {$ENDIF}
 {$ENDIF}
 

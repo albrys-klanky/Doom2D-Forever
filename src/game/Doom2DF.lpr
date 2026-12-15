@@ -28,6 +28,9 @@
 // TODO: Use {$UNITPATH ../*;../lib/*} instead of a lot of explicit relative paths in 'uses' block?
 
 uses
+{$IFDEF CPUWASM32}
+  wasm_libc in '../web/wasm_libc.pas',
+{$ENDIF}
 {$IFDEF ANDROID}
   ctypes,
 {$ENDIF}
