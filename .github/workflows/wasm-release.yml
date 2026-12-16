@@ -1,0 +1,95 @@
+name: Doom 2D Forever WASM & Bridge CI
+
+on:
+  push:
+    branches: [web-master, master, main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  bridge-rust:
+    name: Rust Bridge (Tests + Release)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Run unit tests
+        run: cargo test --features webtransport --locked --manifest-path bridge/Cargo.toml
+      - name: Build release binary
+        run: cargo build --release --features webtransport --locked --manifest-path bridge/Cargo.toml
+      - name: Upload d2df-bridge artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: d2df-bridge-linux-x86_64
+          path: bridge/target/release/d2df-bridge
+
+  web-frontend:
+    name: Web PWA Frontend (TypeScript + Vite + Audit)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Install web dependencies
+        run: npm --prefix web ci
+      - name: Typecheck & build PWA bundle
+        run: npm --prefix web run build
+      - name: Verify PWA build outputs
+        run: |
+          test -f web/dist/manifest.webmanifest
+          test -f web/dist/sw.js
+          test -f web/dist/pwa-192x192.png
+          test -f web/dist/pwa-512x512.png
+          test -f web/dist/pwa-maskable-512x512.png
+          test -f web/dist/apple-touch-icon.png
+      - name: Audit runtime dependencies
+        run: npm --prefix web audit --omit=dev
+
+  native-regression:
+    name: Native Linux x86_64 Regression
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Free Pascal & libenet
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends \
+            fp-compiler fp-units-rtl fp-units-base fp-units-fcl fp-utils libenet-dev
+      - name: Build native headless binary
+        run: make -f Makefile.wasm native-headless
+
+  wasm-release-package:
+    name: Full WASM + DF-Assets Release Bundle
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')
+    needs: [bridge-rust, web-frontend, native-regression]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build WASM toolchain image
+        run: docker build -f Dockerfile.wasm -t d2df-wasm-builder .
+      - name: Compile Doom2DF.wasm & fetch DF-Assets
+        run: |
+          docker run --rm -u "$(id -u):$(id -g)" -e HOME=/tmp \
+            -v "${{ github.workspace }}:/src" -w /src d2df-wasm-builder \
+            bash -lc "make -f Makefile.wasm wasm-web assets"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Build complete production web/dist with WASM & DF-Assets
+        run: |
+          npm --prefix web ci
+          npm --prefix web run build
+      - name: Upload complete web release bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: doom2df-web-pwa-dist
+          path: web/dist

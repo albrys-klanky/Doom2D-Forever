@@ -99,7 +99,8 @@ export async function loadOfficialAssetsIntoVfs(
       fromCache: false,
     });
 
-    const resp = await fetch(`./assets/${entry.url}`);
+    const versionQuery = entry.sha256 ? `?v=${encodeURIComponent(entry.sha256)}` : '';
+    const resp = await fetch(`./assets/${entry.url}${versionQuery}`);
     if (!resp.ok) {
       throw new Error(`Ошибка загрузки ${entry.url} (HTTP ${resp.status})`);
     }

@@ -1,0 +1,45 @@
+{$D2DF_DOMAIN::80} {
+  encode zstd gzip
+
+  header {
+    X-Content-Type-Options "nosniff"
+    X-Frame-Options "SAMEORIGIN"
+    Referrer-Policy "strict-origin-when-cross-origin"
+    Permissions-Policy "camera=(), microphone=(), geolocation=()"
+  }
+
+  # Optional WebRTC room-code signaling WebSocket
+  handle_path /signal* {
+    reverse_proxy signaling:8787
+  }
+
+  # Rust Hybrid Bridge WebSocket transport
+  handle_path /bridge* {
+    reverse_proxy bridge:8788
+  }
+
+  # Never aggressively cache Service Worker or Web App Manifest
+  @sw_and_manifest {
+    path /sw.js /registerSW.js /manifest.webmanifest /assets/manifest.json
+  }
+  header @sw_and_manifest Cache-Control "no-cache, must-revalidate"
+
+  # Revalidate unhashed WebAssembly engine binary via ETag on each deploy
+  @wasm {
+    path *.wasm
+  }
+  header @wasm Cache-Control "no-cache"
+
+  # Cache immutable Vite hashed assets & versioned DF-Assets packs (excluding manifest.json)
+  @static_assets {
+    path /assets/* *.png *.svg
+    not path /assets/manifest.json
+  }
+  header @static_assets Cache-Control "public, max-age=2592000"
+
+  handle {
+    root * /srv/www
+    file_server
+    try_files {path} /index.html
+  }
+}

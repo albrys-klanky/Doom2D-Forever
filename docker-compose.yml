@@ -1,0 +1,76 @@
+# Full-stack deployment for Doom 2D Forever WebAssembly:
+#   - web: static PWA bundle (web/dist) + reverse proxy for /signal and /bridge
+#   - bridge: Rust Hybrid Bridge Server (WebSocket + HTTP/3 WebTransport <-> Native ENet UDP)
+#   - signaling: optional zero-dependency WebRTC room-code signaling server
+#
+# Prerequisites:
+#   make -f Makefile.wasm web-build
+#   export D2DF_DOMAIN=play.example.com
+#   export D2DF_BRIDGE_TOKEN="change-me-strong-token"
+#   docker compose up -d --build
+
+services:
+  web:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      - D2DF_DOMAIN=${D2DF_DOMAIN:-:80}
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./web/dist:/srv/www:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - bridge
+      - signaling
+
+  bridge:
+    build:
+      context: ./bridge
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    environment:
+      - RUST_LOG=${RUST_LOG:-info}
+      - D2DF_BRIDGE_WS_LISTEN=0.0.0.0:8788
+      - D2DF_BRIDGE_WT_LISTEN=0.0.0.0:8789
+      - D2DF_BRIDGE_PUBLIC_HOST=${D2DF_BRIDGE_PUBLIC_HOST:-127.0.0.1}
+      - D2DF_BRIDGE_TOKEN=${D2DF_BRIDGE_TOKEN:-${D2DF_BRIDGE_AUTH_TOKEN:-}}
+      - D2DF_BRIDGE_ALLOW_PRIVATE=${D2DF_BRIDGE_ALLOW_PRIVATE:-false}
+      - D2DF_BRIDGE_TUNNEL_PORT_START=${D2DF_BRIDGE_TUNNEL_PORT_START:-25700}
+      - D2DF_BRIDGE_TUNNEL_PORT_END=${D2DF_BRIDGE_TUNNEL_PORT_END:-25799}
+      - D2DF_BRIDGE_MAX_SESSIONS=${D2DF_BRIDGE_MAX_SESSIONS:-128}
+    ports:
+      # HTTP/3 WebTransport QUIC endpoint (optional, direct UDP)
+      - "8789:8789/udp"
+      # Public UDP port pool for Hybrid Reverse Tunnels (Native clients -> Browser Host)
+      - "25700-25799:25700-25799/udp"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+
+  signaling:
+    image: node:22-alpine
+    restart: unless-stopped
+    user: "1000:1000"
+    working_dir: /app
+    command: ["node", "scripts/signaling-server.mjs"]
+    environment:
+      - HOST=0.0.0.0
+      - PORT=8787
+    volumes:
+      - ./scripts/signaling-server.mjs:/app/scripts/signaling-server.mjs:ro
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+
+volumes:
+  caddy_data:
+  caddy_config:
