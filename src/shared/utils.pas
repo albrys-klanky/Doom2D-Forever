@@ -1564,8 +1564,15 @@ function nclamp (v, a, b: Extended): Extended; inline; overload; begin if (v < a
 {$ENDIF}
 
 // ////////////////////////////////////////////////////////////////////////// //
-{$IFDEF WINDOWS}
+{$IF DEFINED(WINDOWS)}
 function snprintf (buf: PAnsiChar; bufsize: SizeUInt; const fmt: PAnsiChar): SizeUInt; cdecl; varargs; external 'msvcrt.dll' name '_snprintf';
+{$ELSEIF DEFINED(CPUWASM32)}
+function snprintf (buf: PAnsiChar; bufsize: SizeUInt; const fmt: PAnsiChar): SizeUInt; cdecl; overload; external name 'd2df_snprintf_lit';
+function snprintf (buf: PAnsiChar; bufsize: SizeUInt; const fmt: PAnsiChar; v: LongInt): SizeUInt; cdecl; overload; external name 'd2df_snprintf_i32';
+function snprintf (buf: PAnsiChar; bufsize: SizeUInt; const fmt: PAnsiChar; v: LongWord): SizeUInt; cdecl; overload; external name 'd2df_snprintf_u32';
+function snprintf (buf: PAnsiChar; bufsize: SizeUInt; const fmt: PAnsiChar; v: PAnsiChar): SizeUInt; cdecl; overload; external name 'd2df_snprintf_str';
+function snprintf (buf: PAnsiChar; bufsize: SizeUInt; const fmt: PAnsiChar; v: AnsiChar): SizeUInt; cdecl; overload; external name 'd2df_snprintf_chr';
+function snprintf (buf: PAnsiChar; bufsize: SizeUInt; const fmt: PAnsiChar; v: Double): SizeUInt; cdecl; overload; external name 'd2df_snprintf_f64';
 {$ELSE}
 function snprintf (buf: PAnsiChar; bufsize: SizeUInt; const fmt: PAnsiChar): SizeUInt; cdecl; varargs; external 'libc' name 'snprintf';
 {$ENDIF}
