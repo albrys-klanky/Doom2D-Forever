@@ -26,7 +26,9 @@ import {
   type WadTargetDir,
 } from './assets/dfAssets';
 import { Doom2DFRuntime, type EngineStatus } from './engine/runtime';
+import { TouchGamepadOverlay, type TouchMode } from './engine/touch';
 import { NetworkLobbyController } from './net/lobbyUi';
+import { PwaController } from './ui/pwa';
 import { getAllUserFiles, type UserFileRecord } from './wasi/idb';
 
 type DrawerTab = 'network' | 'wads' | 'saves' | 'controls';
@@ -58,10 +60,12 @@ class Doom2DFApp {
   private canvas!: HTMLCanvasElement;
   private runtime!: Doom2DFRuntime;
   private lobby!: NetworkLobbyController;
+  private touchOverlay!: TouchGamepadOverlay;
   private netRefreshTimer = 0;
 
   private lang: GameLang = (localStorage.getItem('d2df_lang') as GameLang) || 'Russian';
   private pixelScale: PixelScale = (localStorage.getItem('d2df_scale') as PixelScale) || 'auto';
+  private touchMode: TouchMode = (localStorage.getItem('d2df_touch') as TouchMode) || 'auto';
   private volume = Number(localStorage.getItem('d2df_vol') ?? '0.85');
   private muted = localStorage.getItem('d2df_muted') === '1';
 
@@ -95,6 +99,7 @@ class Doom2DFApp {
     this.root = root;
     this.renderShell();
     this.initRuntime();
+    this.initPwaAndTouch();
     void this.refreshUserFiles();
     if (this.lobby.hasInviteRoom()) {
       this.openDrawer('network');
@@ -147,6 +152,11 @@ class Doom2DFApp {
         </div>
 
         <div class="flex items-center gap-1.5">
+          <button id="btn-pwa-install" type="button" title="Установить как приложение"
+            class="hidden h-8 px-2.5 flex items-center gap-1.5 bg-[#e8482b] hover:bg-[#f0563a] text-xs font-semibold text-white cursor-pointer">
+            ${iconSvg(Download, 'w-3.5 h-3.5')}
+            <span class="hidden sm:inline">Установить</span>
+          </button>
           <button data-drawer="network" type="button"
             class="drawer-open-btn h-8 px-2.5 flex items-center gap-1.5 bg-[#1b212a] hover:bg-[#242c38] border border-[#2a3340] text-xs font-medium text-[#e2e8f0] cursor-pointer">
             ${iconSvg(Network, 'w-3.5 h-3.5 text-[#e8482b]')}
@@ -223,6 +233,9 @@ class Doom2DFApp {
           </div>
         </div>
 
+        <!-- Multi-touch virtual gamepad overlay -->
+        <div id="touch-overlay" class="hidden pointer-events-none absolute inset-0 z-15"></div>
+
         <!-- Optional virtual text input bar triggered by engine sys_show_keyboard -->
         <div id="mobile-input-wrap" class="hidden absolute bottom-3 left-1/2 -translate-x-1/2 bg-[#14181e] border border-[#2c3543] p-2 flex items-center gap-2 z-20">
           <input id="mobile-text-input" type="text" placeholder="Ввод текста в игру..."
@@ -231,8 +244,30 @@ class Doom2DFApp {
           <button id="mobile-text-close" type="button" class="p-1.5 text-[#8e99a8] hover:text-white cursor-pointer">${iconSvg(X, 'w-4 h-4')}</button>
         </div>
 
+        <!-- Subtle offline indicator -->
+        <div id="offline-banner"
+          class="hidden absolute bottom-4 left-4 bg-[#14181e]/95 border border-[#f5a623]/60 px-3 py-1.5 text-xs text-[#fde68a] flex items-center gap-2 z-30">
+          <span class="w-2 h-2 bg-[#f5a623] shrink-0"></span>
+          <span>Офлайн-режим — используются локальные файлы и кэш</span>
+        </div>
+
         <!-- Toast notification -->
         <div id="toast" class="hidden absolute bottom-4 right-4 bg-[#14181e] border border-[#323c4c] px-3.5 py-2 text-xs text-[#f1f5f9] z-30"></div>
+
+        <!-- iOS Safari PWA install guide modal -->
+        <div id="ios-install-modal" class="hidden fixed inset-0 bg-[#08090b]/80 flex items-center justify-center p-4 z-50">
+          <div class="w-full max-w-sm bg-[#14181e] border border-[#2c3543] p-5 space-y-3">
+            <h3 class="font-display font-bold text-lg uppercase tracking-wide text-white">Установка на iPhone / iPad</h3>
+            <p class="text-xs text-[#cbd5e1] leading-relaxed">
+              1. Нажмите кнопку <strong class="text-white">«Поделиться»</strong> на панели Safari.<br />
+              2. Выберите пункт <strong class="text-white">«На экран „Домой“»</strong> и подтвердите добавление.
+            </p>
+            <button id="ios-install-close" type="button"
+              class="w-full h-9 bg-[#e8482b] hover:bg-[#f0563a] text-xs font-semibold uppercase tracking-wide text-white cursor-pointer">
+              Понятно
+            </button>
+          </div>
+        </div>
       </main>
 
       <!-- Slide-over side drawer -->
@@ -348,6 +383,37 @@ class Doom2DFApp {
     this.runtime.setPixelScaleMode(this.pixelScale);
     this.runtime.getAudio().setUserVolume(this.volume);
     this.runtime.getAudio().setUserMuted(this.muted);
+  }
+
+  private initPwaAndTouch(): void {
+    new PwaController({
+      installBtn: this.root.querySelector<HTMLButtonElement>('#btn-pwa-install')!,
+      offlineBanner: this.root.querySelector<HTMLElement>('#offline-banner')!,
+      iosModal: this.root.querySelector<HTMLElement>('#ios-install-modal')!,
+      iosModalClose: this.root.querySelector<HTMLButtonElement>('#ios-install-close')!,
+      onNotify: (msg) => this.showToast(msg),
+    });
+
+    this.touchOverlay = new TouchGamepadOverlay(
+      this.root.querySelector<HTMLElement>('#touch-overlay')!,
+      this.touchMode,
+      {
+        sendKey: (code, down) => {
+          this.runtime.getInput().sendSyntheticKey(code, down);
+        },
+        toggleTextInput: () => {
+          const willShow = this.mobileInputWrapEl.classList.contains('hidden');
+          this.mobileInputWrapEl.classList.toggle('hidden', !willShow);
+          if (willShow) {
+            this.runtime.setCaptured(false);
+            this.mobileInputEl.focus();
+          } else {
+            this.runtime.setCaptured(!this.drawerOpen);
+            this.canvas.focus();
+          }
+        },
+      }
+    );
   }
 
   private bindHeaderEvents(): void {
@@ -503,6 +569,7 @@ class Doom2DFApp {
     this.drawerTab = tab;
     this.drawerOpen = true;
     this.runtime.setCaptured(false);
+    this.touchOverlay?.setDrawerOpen(true);
     this.drawerEl.classList.remove('translate-x-full');
     this.syncDrawerTabs();
     void this.refreshUserFiles().then(() => this.renderDrawerContent());
@@ -513,6 +580,7 @@ class Doom2DFApp {
     this.drawerOpen = false;
     this.drawerEl.classList.add('translate-x-full');
     this.runtime.setCaptured(true);
+    this.touchOverlay?.setDrawerOpen(false);
     this.canvas.focus();
     this.syncNetRefreshTimer();
   }
@@ -568,6 +636,7 @@ class Doom2DFApp {
   }
 
   private updateStatus(status: EngineStatus, detail?: string): void {
+    this.touchOverlay?.setEngineRunning(status === 'running');
     if (status === 'running') {
       this.overlayEl.classList.add('hidden');
       this.canvas.focus();
@@ -890,6 +959,23 @@ class Doom2DFApp {
           <span class="text-[#94a3b8]">Подключённые геймпады (Gamepad API)</span>
           <span class="font-mono-code ${this.gamepadCount > 0 ? 'text-[#22c55e]' : 'text-[#64748b]'}">${this.gamepadCount}</span>
         </div>
+
+        <div class="flex items-center justify-between text-xs bg-[#0d0f12] border border-[#242b35] px-3 py-2">
+          <span class="text-[#94a3b8]">Экранный сенсорный геймпад</span>
+          <div class="flex items-center border border-[#242b35] bg-[#14181e] font-mono-code text-[11px]">
+            ${(['auto', 'on', 'off'] as TouchMode[])
+              .map(
+                (m) => `
+              <button data-touch-mode="${m}" type="button"
+                class="touch-mode-btn px-2 py-1 cursor-pointer ${
+                  m !== 'auto' ? 'border-l border-[#242b35]' : ''
+                } ${this.touchMode === m ? 'bg-[#e8482b] text-white font-semibold' : 'text-[#8e99a8] hover:text-white'}">
+                ${m === 'auto' ? 'АВТО' : m === 'on' ? 'ВКЛ' : 'ВЫКЛ'}
+              </button>`
+              )
+              .join('')}
+          </div>
+        </div>
         ${
           this.runtime.isRunning()
             ? `<button id="btn-restart-ctrl" type="button"
@@ -918,6 +1004,16 @@ class Doom2DFApp {
 
     const logBox = this.drawerBodyEl.querySelector<HTMLElement>('#engine-log-box');
     if (logBox) logBox.scrollTop = logBox.scrollHeight;
+
+    this.drawerBodyEl.querySelectorAll<HTMLButtonElement>('.touch-mode-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const mode = btn.dataset.touchMode as TouchMode;
+        this.touchMode = mode;
+        localStorage.setItem('d2df_touch', mode);
+        this.touchOverlay.setMode(mode);
+        this.renderControlsTab();
+      });
+    });
 
     this.drawerBodyEl.querySelector('#btn-restart-ctrl')?.addEventListener('click', () => {
       void this.launchGame();
