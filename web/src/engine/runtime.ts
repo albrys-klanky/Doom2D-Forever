@@ -4,7 +4,11 @@ import {
   type AssetLoadProgress,
   type AssetManifest,
 } from '../assets/dfAssets';
-import { DEFAULT_GAME_PORT, NetRouter, VIRTUAL_HOST_IP } from '../net/router';
+import {
+  BridgeClient,
+  type BridgeSnapshot,
+} from '../net/bridge';
+import { DEFAULT_GAME_PORT, ipv4ToBe, NetRouter, VIRTUAL_HOST_IP } from '../net/router';
 import { P2PNetworkManager, type P2PSnapshot } from '../net/webrtc';
 import { deleteUserFile, putUserFile } from '../wasi/idb';
 import { WasiExit, WasiVfs } from '../wasi/vfs';
@@ -36,6 +40,8 @@ export interface RuntimeCallbacks {
   onP2PStateChange?: (snapshot: P2PSnapshot) => void;
   onP2PHostChannelOpen?: () => void;
   onP2PError?: (message: string) => void;
+  onBridgeStateChange?: (snapshot: BridgeSnapshot) => void;
+  onBridgeError?: (message: string) => void;
 }
 
 const utf8Decoder = new TextDecoder('utf-8');
@@ -96,6 +102,7 @@ export class Doom2DFRuntime {
   private inputHost: InputHost;
   private netRouter: NetRouter;
   private p2p: P2PNetworkManager;
+  private bridge: BridgeClient;
   private asyncify: AsyncifyRunner | null = null;
   private compiledModule: WebAssembly.Module | null = null;
   private startPerfTime = 0;
@@ -112,7 +119,7 @@ export class Doom2DFRuntime {
     this.netRouter = new NetRouter();
     this.p2p = new P2PNetworkManager(this.netRouter, {
       onStateChange: (snap) => {
-        this.asyncify?.setHostKeepAlive(snap.role === 'host');
+        this.syncHostKeepAlive();
         this.callbacks.onP2PStateChange?.(snap);
       },
       onHostChannelOpen: () => {
@@ -122,11 +129,25 @@ export class Doom2DFRuntime {
         this.callbacks.onP2PError?.(msg);
       },
     });
+    this.bridge = new BridgeClient(this.netRouter, {
+      onStateChange: (snap) => {
+        this.syncHostKeepAlive();
+        this.callbacks.onBridgeStateChange?.(snap);
+      },
+      onError: (msg) => {
+        this.callbacks.onBridgeError?.(msg);
+      },
+    });
     this.inputHost = new InputHost(canvas, {
       onUnlockAudio: () => this.audioHost.unlock(),
       onGamepadChange: (count) => this.callbacks.onGamepadChange?.(count),
       onShowKeyboard: (show) => this.callbacks.onShowKeyboard?.(show),
     });
+  }
+
+  private syncHostKeepAlive(): void {
+    const keepAlive = this.p2p.getRole() === 'host' || this.bridge.getMode() === 'tunnel';
+    this.asyncify?.setHostKeepAlive(keepAlive);
   }
 
   getVfs(): WasiVfs | null {
@@ -147,6 +168,10 @@ export class Doom2DFRuntime {
 
   getP2P(): P2PNetworkManager {
     return this.p2p;
+  }
+
+  getBridge(): BridgeClient {
+    return this.bridge;
   }
 
   isRunning(): boolean {
@@ -204,9 +229,19 @@ export class Doom2DFRuntime {
     );
   }
 
+  connectToBridgeServer(virtualIp: string, port = DEFAULT_GAME_PORT, password = ''): void {
+    if (ipv4ToBe(virtualIp) === null) return;
+    const p = Number.isInteger(port) && port >= 1 && port <= 65535 ? port : DEFAULT_GAME_PORT;
+    const pw = sanitizeConsoleToken(password);
+    this.queueConsoleCommand('disconnect');
+    this.queueConsoleCommand('endgame');
+    this.queueConsoleCommand(pw ? `connect ${virtualIp} ${p} ${pw}` : `connect ${virtualIp} ${p}`);
+  }
+
   leaveNetGame(): void {
     this.asyncify?.setHostKeepAlive(false);
     this.p2p.stop();
+    this.bridge.stop();
     if (this.running) {
       this.queueConsoleCommand('disconnect');
       this.queueConsoleCommand('endgame');

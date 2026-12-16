@@ -150,7 +150,7 @@ class Doom2DFApp {
           <button data-drawer="network" type="button"
             class="drawer-open-btn h-8 px-2.5 flex items-center gap-1.5 bg-[#1b212a] hover:bg-[#242c38] border border-[#2a3340] text-xs font-medium text-[#e2e8f0] cursor-pointer">
             ${iconSvg(Network, 'w-3.5 h-3.5 text-[#e8482b]')}
-            <span class="hidden sm:inline">Сеть P2P</span>
+            <span class="hidden sm:inline">Сеть</span>
           </button>
           <button data-drawer="wads" type="button"
             class="drawer-open-btn h-8 px-2.5 flex items-center gap-1.5 bg-[#1b212a] hover:bg-[#242c38] border border-[#2a3340] text-xs font-medium text-[#e2e8f0] cursor-pointer">
@@ -208,7 +208,7 @@ class Doom2DFApp {
               <button id="btn-open-net-cta" type="button"
                 class="h-11 px-3.5 bg-[#1b212a] hover:bg-[#242c38] border border-[#2a3340] text-[#e2e8f0] text-sm font-medium flex items-center gap-1.5 cursor-pointer transition-colors">
                 ${iconSvg(Network, 'w-4 h-4 text-[#e8482b]')}
-                <span>P2P</span>
+                <span>Сеть</span>
               </button>
               <button id="btn-open-wads-cta" type="button"
                 class="h-11 px-3.5 bg-[#1b212a] hover:bg-[#242c38] border border-[#2a3340] text-[#e2e8f0] text-sm font-medium cursor-pointer transition-colors">
@@ -240,7 +240,7 @@ class Doom2DFApp {
         class="fixed top-[52px] right-0 bottom-0 w-full max-w-[430px] bg-[#14181e] border-l border-[#242b35] z-30 transform translate-x-full transition-transform duration-200 flex flex-col">
         <div class="h-11 px-3 border-b border-[#242b35] flex items-center justify-between shrink-0">
           <div class="flex items-center gap-1">
-            <button data-tab="network" class="tab-btn px-2 py-1.5 text-xs font-semibold cursor-pointer">Сеть P2P</button>
+            <button data-tab="network" class="tab-btn px-2 py-1.5 text-xs font-semibold cursor-pointer">Сеть</button>
             <button data-tab="wads" class="tab-btn px-2 py-1.5 text-xs font-semibold cursor-pointer">WAD</button>
             <button data-tab="saves" class="tab-btn px-2 py-1.5 text-xs font-semibold cursor-pointer">Сохранения</button>
             <button data-tab="controls" class="tab-btn px-2 py-1.5 text-xs font-semibold cursor-pointer">Управление</button>
@@ -317,6 +317,18 @@ class Doom2DFApp {
         void this.lobby?.onHostChannelOpen();
       },
       onP2PError: (msg) => {
+        this.showToast(msg);
+      },
+      onBridgeStateChange: (snap) => {
+        this.lobby?.onBridgeSnapshot(snap);
+        if (this.drawerOpen && this.drawerTab === 'network') {
+          const activeTag = document.activeElement?.tagName;
+          if (activeTag !== 'TEXTAREA' && activeTag !== 'INPUT') {
+            this.renderDrawerContent();
+          }
+        }
+      },
+      onBridgeError: (msg) => {
         this.showToast(msg);
       },
     });
@@ -509,9 +521,13 @@ class Doom2DFApp {
     clearInterval(this.netRefreshTimer);
     if (this.drawerOpen && this.drawerTab === 'network') {
       this.netRefreshTimer = window.setInterval(() => {
-        if (this.drawerOpen && this.drawerTab === 'network' && this.runtime.getP2P().getRole() !== 'idle') {
+        if (
+          this.drawerOpen &&
+          this.drawerTab === 'network' &&
+          (this.runtime.getP2P().getRole() !== 'idle' || this.runtime.getBridge().getMode() !== 'idle')
+        ) {
           this.lobby.onSnapshot(this.runtime.getP2P().getSnapshot());
-          // Avoid wiping text inputs while user is typing a manual SDP answer
+          this.lobby.onBridgeSnapshot(this.runtime.getBridge().getSnapshot());
           const activeTag = document.activeElement?.tagName;
           if (activeTag !== 'TEXTAREA' && activeTag !== 'INPUT') {
             this.renderDrawerContent();
@@ -604,6 +620,7 @@ class Doom2DFApp {
     this.syncNetRefreshTimer();
     if (this.drawerTab === 'network') {
       this.lobby.onSnapshot(this.runtime.getP2P().getSnapshot());
+      this.lobby.onBridgeSnapshot(this.runtime.getBridge().getSnapshot());
       this.lobby.render(this.drawerBodyEl);
     } else if (this.drawerTab === 'wads') {
       this.renderWadsTab();
