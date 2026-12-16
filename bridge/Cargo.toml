@@ -1,0 +1,25 @@
+[package]
+name = "d2df-bridge"
+version = "0.1.0"
+edition = "2021"
+description = "Hybrid WebSocket / HTTP3 WebTransport <-> UDP ENet 1.3.x Bridge for Doom 2D Forever WebAssembly crossplay"
+license = "GPL-3.0-only"
+
+[features]
+default = ["webtransport"]
+webtransport = ["dep:wtransport"]
+
+[dependencies]
+clap = { version = "4.5", features = ["derive", "env"] }
+futures-util = "0.3"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+tokio = { version = "1.43", features = ["macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
+tokio-tungstenite = "0.26"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+wtransport = { version = "0.6", optional = true }
+
+[profile.release]
+opt-level = 3
+strip = true

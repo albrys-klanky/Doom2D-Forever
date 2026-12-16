@@ -1,10 +1,17 @@
-import { Copy, Link, Network, Play, Plus, Radio, Unplug } from 'lucide';
+import { Copy, Globe, Link, Network, Play, Plus, Radio, Unplug } from 'lucide';
 import { createElement } from 'lucide';
 import type { Doom2DFRuntime, NetGameMode } from '../engine/runtime';
 import type { UserFileRecord } from '../wasi/idb';
+import {
+  isWebTransportSupported,
+  parseServerAddress,
+  type BridgeSnapshot,
+} from './bridge';
 import { DEFAULT_GAME_PORT, VIRTUAL_HOST_IP } from './router';
 import { isValidRoomCode, normalizeRoomCode, validateSignalingUrl } from './signaling';
 import { parseIceServerUrls, type P2PSnapshot, type SignalingMode } from './webrtc';
+
+type LobbyTabMode = SignalingMode | 'bridge';
 
 function iconSvg(iconNode: Parameters<typeof createElement>[0], cls = 'w-4 h-4'): string {
   const el = createElement(iconNode);
@@ -20,6 +27,14 @@ function escapeHtml(s: string): string {
     .replace(/"/g, '&quot;');
 }
 
+function extractHostFromUrl(urlStr: string): string {
+  try {
+    return new URL(urlStr).hostname || '127.0.0.1';
+  } catch {
+    return '127.0.0.1';
+  }
+}
+
 export interface LobbyUiCallbacks {
   ensureEngineRunning: () => Promise<void>;
   showToast: (msg: string) => void;
@@ -31,11 +46,22 @@ export class NetworkLobbyController {
   private runtime: Doom2DFRuntime;
   private cb: LobbyUiCallbacks;
 
-  private signalingMode: SignalingMode =
-    (localStorage.getItem('d2df_net_mode') as SignalingMode) || 'manual';
+  private activeMode: LobbyTabMode =
+    (localStorage.getItem('d2df_net_mode') as LobbyTabMode) || 'manual';
   private signalingUrl: string =
     localStorage.getItem('d2df_sig_url') ||
     `${window.location.protocol === 'https:' ? 'wss' : 'ws'}://${window.location.hostname || 'localhost'}:8787`;
+  private bridgeUrl: string =
+    localStorage.getItem('d2df_bridge_url') ||
+    `${window.location.protocol === 'https:' ? 'wss' : 'ws'}://${window.location.hostname || 'localhost'}:8788`;
+  private bridgeTargetInput: string =
+    localStorage.getItem('d2df_bridge_target') || '127.0.0.1:25666';
+  private bridgePassword = '';
+  // Auth token & optional self-signed WT cert hash stay strictly in memory (never written to localStorage)
+  private bridgeToken = '';
+  private bridgeCertHash = '';
+  private hybridHostEnabled = false;
+
   private iceServersRaw: string =
     localStorage.getItem('d2df_ice_servers') ||
     'stun:stun.l.google.com:19302\nstun:stun1.l.google.com:19302';
@@ -43,7 +69,7 @@ export class NetworkLobbyController {
   private hostWad = 'doom2d.pk3';
   private hostMap = 'MAP01';
   private hostMode: NetGameMode = 'DM';
-  private hostName = 'Doom2DF Web P2P';
+  private hostName = 'Doom2DF Web';
   private joinRoomInput = '';
 
   // Manual SDP scratchpad state
@@ -56,19 +82,20 @@ export class NetworkLobbyController {
   private busy = false;
   private autoConnectOnOpen = true;
   private lastSnapshot: P2PSnapshot;
+  private lastBridgeSnapshot: BridgeSnapshot;
 
   constructor(runtime: Doom2DFRuntime, cb: LobbyUiCallbacks) {
     this.runtime = runtime;
     this.cb = cb;
     this.runtime.getP2P().setIceServers(parseIceServerUrls(this.iceServersRaw));
     this.lastSnapshot = this.runtime.getP2P().getSnapshot();
+    this.lastBridgeSnapshot = this.runtime.getBridge().getSnapshot();
 
-    // Parse optional invite query params (?room=XXXX&sig=wss://...)
     const params = new URLSearchParams(window.location.search);
     const roomParam = normalizeRoomCode(params.get('room') || '');
     if (isValidRoomCode(roomParam)) {
       this.joinRoomInput = roomParam;
-      this.signalingMode = 'ws';
+      this.activeMode = 'ws';
     }
     const sigParam = params.get('sig');
     if (sigParam) {
@@ -86,6 +113,10 @@ export class NetworkLobbyController {
 
   onSnapshot(snap: P2PSnapshot): void {
     this.lastSnapshot = snap;
+  }
+
+  onBridgeSnapshot(snap: BridgeSnapshot): void {
+    this.lastBridgeSnapshot = snap;
   }
 
   async onHostChannelOpen(): Promise<void> {
@@ -127,7 +158,11 @@ export class NetworkLobbyController {
 
   render(container: HTMLElement): void {
     const snap = this.lastSnapshot;
-    const isActive = snap.role !== 'idle';
+    const bsnap = this.lastBridgeSnapshot;
+    const isP2PActive = snap.role !== 'idle';
+    const isProxyActive = bsnap.mode === 'proxy';
+    const isAnySessionActive = isP2PActive || isProxyActive;
+
     const wads = this.getAvailableWads();
     if (!wads.includes(this.hostWad)) {
       this.hostWad = wads[0] || 'doom2d.pk3';
@@ -136,67 +171,187 @@ export class NetworkLobbyController {
     container.innerHTML = `
       <section class="space-y-2.5">
         <div class="flex items-center justify-between">
-          <h3 class="text-xs font-semibold uppercase tracking-wider text-[#94a3b8]">Режим сигналинга WebRTC</h3>
-          <span class="font-mono-code text-[11px] text-[#8e99a8]">ENet 1.3.18 · UDP/DC</span>
+          <h3 class="text-xs font-semibold uppercase tracking-wider text-[#94a3b8]">Режим сети</h3>
+          <span class="font-mono-code text-[11px] text-[#8e99a8]">ENet 1.3.18</span>
         </div>
 
-        <div class="grid grid-cols-2 bg-[#0d0f12] border border-[#242b35] text-xs">
-          <button data-net-mode="manual" type="button" ${isActive ? 'disabled' : ''}
-            class="net-mode-btn py-2 px-2 font-medium cursor-pointer disabled:opacity-50 transition-colors ${
-              this.signalingMode === 'manual'
+        <div class="grid grid-cols-3 bg-[#0d0f12] border border-[#242b35] text-[11px]">
+          <button data-net-mode="manual" type="button" ${isAnySessionActive ? 'disabled' : ''}
+            class="net-mode-btn py-2 px-1.5 font-medium cursor-pointer disabled:opacity-50 transition-colors ${
+              this.activeMode === 'manual'
                 ? 'bg-[#e8482b] text-white'
                 : 'text-[#94a3b8] hover:text-white'
             }">
-            Без сервера (SDP)
+            P2P (SDP)
           </button>
-          <button data-net-mode="ws" type="button" ${isActive ? 'disabled' : ''}
-            class="net-mode-btn py-2 px-2 font-medium border-l border-[#242b35] cursor-pointer disabled:opacity-50 transition-colors ${
-              this.signalingMode === 'ws'
+          <button data-net-mode="ws" type="button" ${isAnySessionActive ? 'disabled' : ''}
+            class="net-mode-btn py-2 px-1.5 font-medium border-l border-[#242b35] cursor-pointer disabled:opacity-50 transition-colors ${
+              this.activeMode === 'ws'
                 ? 'bg-[#e8482b] text-white'
                 : 'text-[#94a3b8] hover:text-white'
             }">
-            Код комнаты (WS)
+            P2P (WS)
+          </button>
+          <button data-net-mode="bridge" type="button" ${isAnySessionActive ? 'disabled' : ''}
+            class="net-mode-btn py-2 px-1.5 font-medium border-l border-[#242b35] cursor-pointer disabled:opacity-50 transition-colors ${
+              this.activeMode === 'bridge'
+                ? 'bg-[#e8482b] text-white'
+                : 'text-[#94a3b8] hover:text-white'
+            }">
+            Нативный мост
           </button>
         </div>
 
         ${
-          this.signalingMode === 'ws'
+          this.activeMode === 'ws'
             ? `<div class="space-y-1.5">
-                 <label for="net-sig-url" class="block text-[11px] text-[#8e99a8]">Адрес WebSocket-сигналинга (scripts/signaling-server.mjs или wss://):</label>
-                 <input id="net-sig-url" type="text" value="${escapeHtml(this.signalingUrl)}" ${isActive ? 'disabled' : ''}
+                 <label for="net-sig-url" class="block text-[11px] text-[#8e99a8]">Адрес WebSocket-сигналинга (scripts/signaling-server.mjs):</label>
+                 <input id="net-sig-url" type="text" value="${escapeHtml(this.signalingUrl)}" ${isAnySessionActive ? 'disabled' : ''}
                    placeholder="ws://localhost:8787"
                    class="w-full bg-[#0d0f12] border border-[#242b35] px-2.5 py-1.5 font-mono-code text-xs text-white focus:outline-none focus:border-[#e8482b] disabled:opacity-60" />
                </div>`
-            : `<p class="text-[11px] text-[#8e99a8] leading-relaxed">
-                 Прямое P2P-соединение без какого-либо сервера: хост и клиент обмениваются компактным кодом SDP через любой чат.
-               </p>`
+            : this.activeMode === 'manual'
+              ? `<p class="text-[11px] text-[#8e99a8] leading-relaxed">
+                   Прямое P2P-соединение между браузерами без сервера: обмен кодом SDP через любой чат. При желании можно подключить Bridge для десктопных игроков.
+                 </p>`
+              : `<p class="text-[11px] text-[#8e99a8] leading-relaxed">
+                   Подключение к нативным UDP-серверам Doom 2D Forever через Rust-мост <span class="font-mono-code text-[#cbd5e1]">d2df-bridge</span> (WebSocket или HTTP/3 WebTransport).
+                 </p>`
         }
       </section>
 
-      ${isActive ? this.renderActiveSessionHtml(snap) : this.renderIdleFormsHtml(wads)}
+      ${
+        isProxyActive
+          ? this.renderActiveBridgeProxyHtml(bsnap)
+          : isP2PActive
+            ? this.renderActiveSessionHtml(snap, bsnap)
+            : this.activeMode === 'bridge'
+              ? this.renderBridgeProxyFormHtml()
+              : this.renderIdleFormsHtml(wads)
+      }
 
-      <details class="border-t border-[#242b35] pt-3">
-        <summary class="text-xs font-semibold uppercase tracking-wider text-[#94a3b8] cursor-pointer select-none">
-          Настройки STUN / ICE-серверов
-        </summary>
-        <div class="mt-2 space-y-2">
-          <textarea id="net-ice-input" rows="2"
-            class="w-full bg-[#0d0f12] border border-[#242b35] p-2 font-mono-code text-[11px] text-[#e2e8f0] focus:outline-none focus:border-[#e8482b]"
-            placeholder="stun:stun.l.google.com:19302">${escapeHtml(this.iceServersRaw)}</textarea>
-          <button id="btn-save-ice" type="button"
-            class="h-8 px-3 bg-[#1b212a] hover:bg-[#242c38] border border-[#2a3340] text-xs text-[#e2e8f0] cursor-pointer">
-            Сохранить ICE-серверы
-          </button>
-        </div>
-      </details>
+      ${
+        this.activeMode !== 'bridge'
+          ? `<details class="border-t border-[#242b35] pt-3">
+               <summary class="text-xs font-semibold uppercase tracking-wider text-[#94a3b8] cursor-pointer select-none">
+                 Настройки STUN / ICE-серверов
+               </summary>
+               <div class="mt-2 space-y-2">
+                 <textarea id="net-ice-input" rows="2"
+                   class="w-full bg-[#0d0f12] border border-[#242b35] p-2 font-mono-code text-[11px] text-[#e2e8f0] focus:outline-none focus:border-[#e8482b]"
+                   placeholder="stun:stun.l.google.com:19302">${escapeHtml(this.iceServersRaw)}</textarea>
+                 <button id="btn-save-ice" type="button"
+                   class="h-8 px-3 bg-[#1b212a] hover:bg-[#242c38] border border-[#2a3340] text-xs text-[#e2e8f0] cursor-pointer">
+                   Сохранить ICE-серверы
+                 </button>
+               </div>
+             </details>`
+          : ''
+      }
     `;
 
     this.bindEvents(container);
   }
 
+  private renderBridgeProxyFormHtml(): string {
+    const wtOk = isWebTransportSupported();
+    return `
+      <section class="space-y-2.5 border-t border-[#242b35] pt-3">
+        <div class="flex items-center justify-between">
+          <div class="flex items-center gap-2">
+            ${iconSvg(Globe, 'w-3.5 h-3.5 text-[#e8482b]')}
+            <h3 class="text-xs font-semibold uppercase tracking-wider text-[#f1f5f9]">Нативный сервер (Кроссплей)</h3>
+          </div>
+          <span class="font-mono-code text-[10px] ${wtOk ? 'text-[#22c55e]' : 'text-[#8e99a8]'}">
+            ${wtOk ? 'WT/WS готов' : 'WS готов'}
+          </span>
+        </div>
+
+        <div class="space-y-1.5">
+          <label for="net-bridge-url" class="block text-[11px] text-[#8e99a8]">Адрес Bridge (ws://, wss:// или https:// для WebTransport):</label>
+          <input id="net-bridge-url" type="text" value="${escapeHtml(this.bridgeUrl)}"
+            placeholder="ws://localhost:8788"
+            class="w-full bg-[#0d0f12] border border-[#242b35] px-2.5 py-1.5 font-mono-code text-xs text-white focus:outline-none focus:border-[#e8482b]" />
+        </div>
+
+        <div class="grid grid-cols-3 gap-2 text-xs">
+          <div class="col-span-2">
+            <label for="net-bridge-target" class="block text-[11px] text-[#8e99a8] mb-1">Нативный сервер (host:port)</label>
+            <input id="net-bridge-target" type="text" value="${escapeHtml(this.bridgeTargetInput)}"
+              placeholder="play.doom2d.org:25666"
+              class="w-full bg-[#0d0f12] border border-[#242b35] px-2.5 py-1.5 font-mono-code text-xs text-white focus:outline-none focus:border-[#e8482b]" />
+          </div>
+          <div>
+            <label for="net-bridge-pw" class="block text-[11px] text-[#8e99a8] mb-1">Пароль игры</label>
+            <input id="net-bridge-pw" type="password" value="${escapeHtml(this.bridgePassword)}"
+              placeholder="(опц.)"
+              class="w-full bg-[#0d0f12] border border-[#242b35] px-2.5 py-1.5 font-mono-code text-xs text-white focus:outline-none focus:border-[#e8482b]" />
+          </div>
+        </div>
+
+        <details class="bg-[#0d0f12] border border-[#242b35] p-2.5">
+          <summary class="text-[11px] font-medium text-[#94a3b8] cursor-pointer select-none">
+            Дополнительно: токен моста и сертификат WebTransport
+          </summary>
+          <div class="mt-2 space-y-2">
+            <div>
+              <label for="net-bridge-token" class="block text-[11px] text-[#8e99a8] mb-1">Токен доступа Bridge (только в памяти вкладки)</label>
+              <input id="net-bridge-token" type="password" value="${escapeHtml(this.bridgeToken)}"
+                placeholder="D2DF_BRIDGE_TOKEN (если задан на сервере)"
+                class="w-full bg-[#08090b] border border-[#242b35] px-2 py-1.5 font-mono-code text-[11px] text-white focus:outline-none focus:border-[#e8482b]" />
+            </div>
+            <div>
+              <label for="net-bridge-certhash" class="block text-[11px] text-[#8e99a8] mb-1">SHA-256 отпечаток сертификата (для локального WebTransport)</label>
+              <input id="net-bridge-certhash" type="text" value="${escapeHtml(this.bridgeCertHash)}"
+                placeholder="64 hex-символа из лога d2df-bridge"
+                class="w-full bg-[#08090b] border border-[#242b35] px-2 py-1.5 font-mono-code text-[11px] text-white focus:outline-none focus:border-[#e8482b]" />
+            </div>
+          </div>
+        </details>
+
+        <button id="btn-connect-bridge" type="button" ${this.busy ? 'disabled' : ''}
+          class="w-full h-9 bg-[#e8482b] hover:bg-[#f0563a] disabled:opacity-50 text-white text-xs font-semibold uppercase tracking-wide flex items-center justify-center gap-1.5 cursor-pointer">
+          ${iconSvg(Play, 'w-3.5 h-3.5')}
+          <span>Подключиться через Bridge</span>
+        </button>
+      </section>
+    `;
+  }
+
+  private renderActiveBridgeProxyHtml(bsnap: BridgeSnapshot): string {
+    const trLabel = bsnap.transport === 'webtransport' ? 'HTTP/3 WebTransport' : 'WebSocket Binary';
+    return `
+      <section class="space-y-2.5 border-t border-[#242b35] pt-3">
+        <div class="bg-[#0d0f12] border border-[#242b35] p-3 space-y-2">
+          <div class="flex items-center justify-between text-xs">
+            <span class="font-semibold uppercase tracking-wide text-[#22c55e]">
+              BRIDGE ПРОКСИ · ${escapeHtml(bsnap.virtualIp || '10.201.0.1')}
+            </span>
+            <span class="font-mono-code text-[11px] text-[#94a3b8]">${escapeHtml(trLabel)}</span>
+          </div>
+          <p class="text-[11px] text-[#cbd5e1] font-mono-code">${escapeHtml(bsnap.resolvedTarget || bsnap.targetDisplay)}</p>
+          <p class="text-[11px] text-[#8e99a8]">${escapeHtml(bsnap.statusMessage)}</p>
+          <div class="flex items-center justify-between text-[11px] font-mono-code text-[#64748b] pt-1 border-t border-[#1e242d]">
+            <span>TX: ${bsnap.txPackets} пкт</span>
+            <span>RX: ${bsnap.rxPackets} пкт</span>
+          </div>
+        </div>
+
+        <button id="btn-bridge-reconnect-game" type="button"
+          class="w-full h-9 bg-[#1b212a] hover:bg-[#242c38] border border-[#2a3340] text-white text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer">
+          ${iconSvg(Play, 'w-3.5 h-3.5')}<span>Повторить connect ${escapeHtml(bsnap.virtualIp)}</span>
+        </button>
+
+        <button id="btn-stop-net" type="button"
+          class="w-full h-9 bg-[#1b212a] hover:bg-[#2a1c1e] border border-[#3b292c] text-xs font-medium text-[#f87171] flex items-center justify-center gap-1.5 cursor-pointer">
+          ${iconSvg(Unplug, 'w-3.5 h-3.5')}<span>Отключиться от Bridge</span>
+        </button>
+      </section>
+    `;
+  }
+
   private renderIdleFormsHtml(wads: string[]): string {
     return `
-      <!-- Host section -->
       <section class="space-y-2.5 border-t border-[#242b35] pt-3">
         <div class="flex items-center gap-2">
           ${iconSvg(Radio, 'w-3.5 h-3.5 text-[#e8482b]')}
@@ -239,14 +394,36 @@ export class NetworkLobbyController {
           </div>
         </div>
 
+        <label class="flex items-start gap-2 bg-[#0d0f12] border border-[#242b35] p-2.5 cursor-pointer select-none">
+          <input id="net-hybrid-toggle" type="checkbox" ${this.hybridHostEnabled ? 'checked' : ''}
+            class="mt-0.5 accent-[#e8482b] cursor-pointer" />
+          <span class="text-[11px] text-[#cbd5e1] leading-snug">
+            <strong class="text-white">Гибридный хост (+ Нативные игроки)</strong><br />
+            <span class="text-[#8e99a8]">Открыть обратный UDP-туннель через Bridge, чтобы к браузерному хосту могли подключаться игроки с ПК.</span>
+          </span>
+        </label>
+
+        ${
+          this.hybridHostEnabled
+            ? `<div class="space-y-1.5 bg-[#0d0f12] border border-[#242b35] p-2.5">
+                 <label for="net-bridge-url" class="block text-[11px] text-[#8e99a8]">Адрес Bridge для обратного туннеля:</label>
+                 <input id="net-bridge-url" type="text" value="${escapeHtml(this.bridgeUrl)}"
+                   placeholder="ws://localhost:8788"
+                   class="w-full bg-[#08090b] border border-[#242b35] px-2 py-1.5 font-mono-code text-xs text-white focus:outline-none focus:border-[#e8482b]" />
+                 <input id="net-bridge-token" type="password" value="${escapeHtml(this.bridgeToken)}"
+                   placeholder="Токен Bridge (опц., хранится в памяти)"
+                   class="w-full bg-[#08090b] border border-[#242b35] px-2 py-1.5 font-mono-code text-[11px] text-white focus:outline-none focus:border-[#e8482b]" />
+               </div>`
+            : ''
+        }
+
         <button id="btn-start-host" type="button" ${this.busy ? 'disabled' : ''}
           class="w-full h-9 bg-[#e8482b] hover:bg-[#f0563a] disabled:opacity-50 text-white text-xs font-semibold uppercase tracking-wide flex items-center justify-center gap-1.5 cursor-pointer">
           ${iconSvg(Play, 'w-3.5 h-3.5')}
-          <span>${this.signalingMode === 'ws' ? 'Создать комнату и запустить сервер' : 'Запустить сервер и создать Offer'}</span>
+          <span>${this.activeMode === 'ws' ? 'Создать комнату и запустить сервер' : 'Запустить сервер и создать Offer'}</span>
         </button>
       </section>
 
-      <!-- Client join section -->
       <section class="space-y-2.5 border-t border-[#242b35] pt-3">
         <div class="flex items-center gap-2">
           ${iconSvg(Network, 'w-3.5 h-3.5 text-[#f5a623]')}
@@ -254,7 +431,7 @@ export class NetworkLobbyController {
         </div>
 
         ${
-          this.signalingMode === 'ws'
+          this.activeMode === 'ws'
             ? `<div class="flex gap-2">
                  <input id="net-join-room" type="text" value="${escapeHtml(this.joinRoomInput)}" maxlength="12"
                    placeholder="Код комнаты (напр. 7K4P9Q)"
@@ -278,16 +455,20 @@ export class NetworkLobbyController {
     `;
   }
 
-  private renderActiveSessionHtml(snap: P2PSnapshot): string {
+  private renderActiveSessionHtml(snap: P2PSnapshot, bsnap: BridgeSnapshot): string {
     const isHost = snap.role === 'host';
     const inviteLink = snap.mode === 'ws' && snap.roomCode ? this.buildInviteLink(snap.roomCode) : '';
+    const hasTunnel = bsnap.mode === 'tunnel' && bsnap.connected;
+    const desktopCmd = hasTunnel
+      ? `connect ${extractHostFromUrl(bsnap.bridgeUrl)} ${bsnap.publicPort}`
+      : '';
 
     return `
       <section class="space-y-2.5 border-t border-[#242b35] pt-3">
         <div class="bg-[#0d0f12] border border-[#242b35] p-3 space-y-2">
           <div class="flex items-center justify-between text-xs">
             <span class="font-semibold uppercase tracking-wide ${isHost ? 'text-[#e8482b]' : 'text-[#f5a623]'}">
-              ${isHost ? 'ХОСТ' : 'КЛИЕНТ'} · ${escapeHtml(snap.localIp)}
+              ${isHost ? (hasTunnel ? 'ГИБРИДНЫЙ ХОСТ' : 'ХОСТ') : 'КЛИЕНТ'} · ${escapeHtml(snap.localIp)}
             </span>
             ${
               snap.mode === 'ws' && snap.roomCode
@@ -316,6 +497,61 @@ export class NetworkLobbyController {
               : ''
           }
         </div>
+
+        ${
+          isHost
+            ? hasTunnel
+              ? `<div class="bg-[#0d0f12] border border-[#242b35] p-3 space-y-2">
+                   <div class="flex items-center justify-between text-xs">
+                     <span class="font-semibold text-[#22c55e]">UDP-туннель для ПК (${escapeHtml(bsnap.tunnelId)})</span>
+                     <span class="font-mono-code text-[11px] text-white">UDP :${bsnap.publicPort}</span>
+                   </div>
+                   <div class="flex items-center gap-1.5">
+                     <code class="flex-1 bg-[#08090b] border border-[#242b35] px-2 py-1 font-mono-code text-[11px] text-[#e2e8f0] truncate">${escapeHtml(desktopCmd)}</code>
+                     <button id="btn-copy-desktop-cmd" type="button"
+                       class="h-7 px-2 bg-[#1b212a] hover:bg-[#242c38] border border-[#2a3340] text-[11px] text-white flex items-center gap-1 cursor-pointer">
+                       ${iconSvg(Copy, 'w-3 h-3')}<span>Коп.</span>
+                     </button>
+                   </div>
+                   <div class="flex items-center justify-between text-[11px] font-mono-code text-[#64748b]">
+                     <span>Нативных клиентов: ${bsnap.nativePeers.length}</span>
+                     <span>TX ${bsnap.txPackets} / RX ${bsnap.rxPackets}</span>
+                   </div>
+                   ${
+                     bsnap.nativePeers.length > 0
+                       ? `<ul class="divide-y divide-[#1e242d] border border-[#1e242d] bg-[#08090b]">
+                            ${bsnap.nativePeers
+                              .map(
+                                (p) => `
+                              <li class="px-2.5 py-1.5 flex items-center justify-between text-[11px] font-mono-code">
+                                <span class="text-[#22c55e]">${escapeHtml(p.virtualIp)} (ПК)</span>
+                                <span class="text-[#8e99a8]">TX:${p.txPackets} RX:${p.rxPackets}</span>
+                              </li>`
+                              )
+                              .join('')}
+                          </ul>`
+                       : ''
+                   }
+                 </div>`
+              : `<details class="bg-[#0d0f12] border border-[#242b35] p-2.5">
+                   <summary class="text-[11px] font-medium text-[#cbd5e1] cursor-pointer select-none">
+                     + Открыть вход для нативных игроков (Bridge Reverse Tunnel)
+                   </summary>
+                   <div class="mt-2 space-y-2">
+                     <input id="net-bridge-url" type="text" value="${escapeHtml(this.bridgeUrl)}"
+                       placeholder="ws://localhost:8788"
+                       class="w-full bg-[#08090b] border border-[#242b35] px-2 py-1.5 font-mono-code text-xs text-white focus:outline-none focus:border-[#e8482b]" />
+                     <input id="net-bridge-token" type="password" value="${escapeHtml(this.bridgeToken)}"
+                       placeholder="Токен Bridge (опц.)"
+                       class="w-full bg-[#08090b] border border-[#242b35] px-2 py-1.5 font-mono-code text-[11px] text-white focus:outline-none focus:border-[#e8482b]" />
+                     <button id="btn-attach-tunnel" type="button" ${this.busy ? 'disabled' : ''}
+                       class="w-full h-8 bg-[#1b212a] hover:bg-[#242c38] border border-[#2a3340] disabled:opacity-50 text-xs font-semibold text-white cursor-pointer">
+                       Открыть UDP-порт на Bridge
+                     </button>
+                   </div>
+                 </details>`
+            : ''
+        }
 
         ${isHost && snap.mode === 'manual' ? this.renderManualHostHandshakeHtml() : ''}
         ${!isHost && snap.mode === 'manual' ? this.renderManualClientHandshakeHtml(snap) : ''}
@@ -361,7 +597,7 @@ export class NetworkLobbyController {
 
         <button id="btn-stop-net" type="button"
           class="w-full h-9 bg-[#1b212a] hover:bg-[#2a1c1e] border border-[#3b292c] text-xs font-medium text-[#f87171] flex items-center justify-center gap-1.5 cursor-pointer">
-          ${iconSvg(Unplug, 'w-3.5 h-3.5')}<span>Отключиться и остановить P2P</span>
+          ${iconSvg(Unplug, 'w-3.5 h-3.5')}<span>Отключиться и остановить сеть</span>
         </button>
       </section>
     `;
@@ -429,9 +665,9 @@ export class NetworkLobbyController {
   private bindEvents(container: HTMLElement): void {
     container.querySelectorAll<HTMLButtonElement>('.net-mode-btn').forEach((btn) => {
       btn.addEventListener('click', () => {
-        const next = btn.dataset.netMode as SignalingMode;
-        if (next === this.signalingMode) return;
-        this.signalingMode = next;
+        const next = btn.dataset.netMode as LobbyTabMode;
+        if (next === this.activeMode) return;
+        this.activeMode = next;
         localStorage.setItem('d2df_net_mode', next);
         this.render(container);
       });
@@ -441,6 +677,39 @@ export class NetworkLobbyController {
     sigInput?.addEventListener('input', () => {
       this.signalingUrl = sigInput.value.trim();
       localStorage.setItem('d2df_sig_url', this.signalingUrl);
+    });
+
+    const bridgeUrlIn = container.querySelector<HTMLInputElement>('#net-bridge-url');
+    bridgeUrlIn?.addEventListener('input', () => {
+      this.bridgeUrl = bridgeUrlIn.value.trim();
+      localStorage.setItem('d2df_bridge_url', this.bridgeUrl);
+    });
+
+    const bridgeTargetIn = container.querySelector<HTMLInputElement>('#net-bridge-target');
+    bridgeTargetIn?.addEventListener('input', () => {
+      this.bridgeTargetInput = bridgeTargetIn.value.trim();
+      localStorage.setItem('d2df_bridge_target', this.bridgeTargetInput);
+    });
+
+    const bridgePwIn = container.querySelector<HTMLInputElement>('#net-bridge-pw');
+    bridgePwIn?.addEventListener('input', () => {
+      this.bridgePassword = bridgePwIn.value;
+    });
+
+    const bridgeTokenIn = container.querySelector<HTMLInputElement>('#net-bridge-token');
+    bridgeTokenIn?.addEventListener('input', () => {
+      this.bridgeToken = bridgeTokenIn.value.trim();
+    });
+
+    const bridgeCertIn = container.querySelector<HTMLInputElement>('#net-bridge-certhash');
+    bridgeCertIn?.addEventListener('input', () => {
+      this.bridgeCertHash = bridgeCertIn.value.trim();
+    });
+
+    const hybridChk = container.querySelector<HTMLInputElement>('#net-hybrid-toggle');
+    hybridChk?.addEventListener('change', () => {
+      this.hybridHostEnabled = hybridChk.checked;
+      this.render(container);
     });
 
     const wadSel = container.querySelector<HTMLSelectElement>('#net-host-wad');
@@ -486,6 +755,30 @@ export class NetworkLobbyController {
       const parsed = parseIceServerUrls(this.iceServersRaw);
       this.runtime.getP2P().setIceServers(parsed);
       this.cb.showToast(`Сохранено ICE-серверов: ${parsed.length}`);
+    });
+
+    container.querySelector('#btn-connect-bridge')?.addEventListener('click', () => {
+      void this.handleConnectBridgeProxy(container);
+    });
+
+    container.querySelector('#btn-bridge-reconnect-game')?.addEventListener('click', () => {
+      const bsnap = this.lastBridgeSnapshot;
+      if (!bsnap.connected || !bsnap.virtualIp) return;
+      const targetPort = parseServerAddress(bsnap.targetDisplay || '127.0.0.1:25666').port;
+      void this.cb.ensureEngineRunning().then(() => {
+        this.runtime.connectToBridgeServer(bsnap.virtualIp, targetPort, this.bridgePassword);
+        this.cb.closeDrawer();
+      });
+    });
+
+    container.querySelector('#btn-attach-tunnel')?.addEventListener('click', () => {
+      void this.handleAttachReverseTunnel(container);
+    });
+
+    container.querySelector('#btn-copy-desktop-cmd')?.addEventListener('click', () => {
+      const bsnap = this.lastBridgeSnapshot;
+      const cmd = `connect ${extractHostFromUrl(bsnap.bridgeUrl)} ${bsnap.publicPort}`;
+      void this.copyText(cmd, 'Команда подключения для ПК скопирована');
     });
 
     container.querySelector('#btn-start-host')?.addEventListener('click', () => {
@@ -538,9 +831,54 @@ export class NetworkLobbyController {
       this.manualAnswerIn = '';
       this.manualAnswerOut = '';
       this.runtime.leaveNetGame();
-      this.cb.showToast('P2P-сессия остановлена');
+      this.cb.showToast('Сетевая сессия остановлена');
       this.render(container);
     });
+  }
+
+  private async handleConnectBridgeProxy(container: HTMLElement): Promise<void> {
+    if (this.busy) return;
+    this.busy = true;
+    this.render(container);
+    try {
+      const { host, port } = parseServerAddress(this.bridgeTargetInput);
+      const res = await this.runtime.getBridge().connectProxy({
+        bridgeUrl: this.bridgeUrl,
+        targetHost: host,
+        targetPort: port,
+        token: this.bridgeToken || undefined,
+        certHashHex: this.bridgeCertHash || undefined,
+      });
+      await this.cb.ensureEngineRunning();
+      this.runtime.connectToBridgeServer(res.virtualIp, res.targetPort, this.bridgePassword);
+      this.cb.showToast(`Bridge подключён → ${res.resolvedTarget}`);
+      this.cb.closeDrawer();
+    } catch (err: unknown) {
+      this.cb.showToast(err instanceof Error ? err.message : String(err));
+    } finally {
+      this.busy = false;
+      this.render(container);
+    }
+  }
+
+  private async handleAttachReverseTunnel(container: HTMLElement): Promise<void> {
+    if (this.busy) return;
+    this.busy = true;
+    this.render(container);
+    try {
+      const res = await this.runtime.getBridge().openReverseTunnel({
+        bridgeUrl: this.bridgeUrl,
+        gamePort: DEFAULT_GAME_PORT,
+        token: this.bridgeToken || undefined,
+        certHashHex: this.bridgeCertHash || undefined,
+      });
+      this.cb.showToast(`UDP-туннель открыт на порту ${res.publicPort}`);
+    } catch (err: unknown) {
+      this.cb.showToast(err instanceof Error ? err.message : String(err));
+    } finally {
+      this.busy = false;
+      this.render(container);
+    }
   }
 
   private async handleStartHost(container: HTMLElement): Promise<void> {
@@ -550,7 +888,7 @@ export class NetworkLobbyController {
     try {
       await this.cb.ensureEngineRunning();
 
-      if (this.signalingMode === 'ws') {
+      if (this.activeMode === 'ws') {
         const validUrl = validateSignalingUrl(this.signalingUrl);
         const room = await this.runtime.getP2P().startHostWs(validUrl);
         this.runtime.startHostGame({
@@ -561,7 +899,17 @@ export class NetworkLobbyController {
           localPlayers: 1,
           serverName: this.hostName,
         });
-        this.cb.showToast(`Сервер запущен · комната ${room}`);
+        if (this.hybridHostEnabled) {
+          const tun = await this.runtime.getBridge().openReverseTunnel({
+            bridgeUrl: this.bridgeUrl,
+            gamePort: DEFAULT_GAME_PORT,
+            token: this.bridgeToken || undefined,
+            certHashHex: this.bridgeCertHash || undefined,
+          });
+          this.cb.showToast(`Гибридный сервер: комната ${room} + UDP :${tun.publicPort}`);
+        } else {
+          this.cb.showToast(`Сервер запущен · комната ${room}`);
+        }
       } else {
         this.runtime.getP2P().startHostManual();
         this.runtime.startHostGame({
@@ -577,7 +925,17 @@ export class NetworkLobbyController {
         this.pendingManualPeerIp = offer.virtualIp;
         this.manualOfferOut = offer.offerToken;
         this.manualAnswerIn = '';
-        this.cb.showToast(`Сервер запущен · Offer для ${offer.virtualIp} готов`);
+        if (this.hybridHostEnabled) {
+          const tun = await this.runtime.getBridge().openReverseTunnel({
+            bridgeUrl: this.bridgeUrl,
+            gamePort: DEFAULT_GAME_PORT,
+            token: this.bridgeToken || undefined,
+            certHashHex: this.bridgeCertHash || undefined,
+          });
+          this.cb.showToast(`Гибридный сервер запущен · UDP :${tun.publicPort}`);
+        } else {
+          this.cb.showToast(`Сервер запущен · Offer для ${offer.virtualIp} готов`);
+        }
       }
     } catch (err: unknown) {
       this.cb.showToast(err instanceof Error ? err.message : String(err));
