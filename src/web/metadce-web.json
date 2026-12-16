@@ -1,0 +1,23 @@
+[
+  {
+    "name": "root",
+    "root": true,
+    "reaches": ["exp_start", "exp_mem", "exp_asyncify_ptr", "exp_asyncify_size"]
+  },
+  {
+    "name": "exp_start",
+    "export": "_start"
+  },
+  {
+    "name": "exp_mem",
+    "export": "memory"
+  },
+  {
+    "name": "exp_asyncify_ptr",
+    "export": "d2df_asyncify_buf_ptr"
+  },
+  {
+    "name": "exp_asyncify_size",
+    "export": "d2df_asyncify_buf_size"
+  }
+]

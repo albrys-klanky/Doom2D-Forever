@@ -48,5 +48,8 @@ procedure sys_Final ();
 {$IFDEF USE_SDL2}
   {$INCLUDE ./sdl2/system.inc}
 {$ENDIF}
+{$IFDEF USE_WEB}
+  {$INCLUDE ./web/system.inc}
+{$ENDIF}
 
 end.

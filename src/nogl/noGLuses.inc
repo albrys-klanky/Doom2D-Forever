@@ -13,7 +13,7 @@
  * If not, see <http://www.gnu.org/licenses/>.
  *)
 
-{$IF DEFINED(USE_GLES1) OR DEFINED(USE_GLSTUB)}
+{$IF DEFINED(USE_GLES1) OR DEFINED(USE_GLSTUB) OR DEFINED(USE_WEBGL)}
   {$UNDEF NOGL_LISTS}
   {$DEFINE NOGL_INIT}
   noGL in '../nogl/noGL.pas',

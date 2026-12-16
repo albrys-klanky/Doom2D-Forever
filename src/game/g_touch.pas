@@ -48,6 +48,9 @@ procedure g_Touch_Draw ();
 {$IFDEF USE_SDL2}
   {$INCLUDE ./sdl2/touch.inc}
 {$ENDIF}
+{$IFDEF USE_WEB}
+  {$INCLUDE ./web/touch.inc}
+{$ENDIF}
 
 initialization
   conRegVar('touch_enable', @g_touch_enabled, 'enable/disable virtual buttons', 'draw buttons');
