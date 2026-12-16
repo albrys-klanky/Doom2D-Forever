@@ -26,7 +26,7 @@ D2DF_WASM_UNITS := \
   -Fisrc/shared -Fisrc/nogl -Fisrc/game -Fisrc/engine \
   -Fisrc/lib/vampimg -Fisrc/lib/vampimg/JpegLib -Fisrc/lib/vampimg/ZLib
 
-.PHONY: all toolchain submodules poc wasm-headless wasm-headless-asyncify wasm-web assets web-build native-headless test clean
+.PHONY: all toolchain submodules enet-src poc wasm-headless wasm-headless-asyncify wasm-web assets web-build native-headless test clean
 
 all: submodules poc wasm-headless wasm-web native-headless
 
@@ -48,6 +48,17 @@ submodules:
 	    git -C src/lib/enet/ENet-Pascal fetch --depth 1 origin $(ENET_PASCAL_COMMIT) && \
 	    git -C src/lib/enet/ENet-Pascal checkout -q FETCH_HEAD; \
 	  fi; \
+	fi
+
+ENET_VERSION  := v1.3.18
+ENET_SRC_DIR  := build/enet-src
+ENET_CORE_SRC := callbacks.c compress.c host.c list.c packet.c peer.c protocol.c
+
+enet-src:
+	@if [ ! -f $(ENET_SRC_DIR)/protocol.c ]; then \
+	  echo "Cloning upstream libenet $(ENET_VERSION)..."; \
+	  mkdir -p build; \
+	  git clone --depth 1 --branch $(ENET_VERSION) https://github.com/lsalzman/enet.git $(ENET_SRC_DIR); \
 	fi
 
 # ------------------------------------------------------------------------------
@@ -96,16 +107,20 @@ wasm-headless-asyncify: wasm-headless
 	wasm-validate build/wasm-headless/Doom2DF_asyncify.wasm
 
 # ------------------------------------------------------------------------------
-# Stage 1 Full Web Build: USE_WEB + USE_WEBGL + USE_WEBAUDIO + Asyncify
+# Stage 1 & 2 Full Web Build: USE_WEB + USE_WEBGL + USE_WEBAUDIO + real libenet 1.3.18 + Asyncify
 # ------------------------------------------------------------------------------
-wasm-web: submodules
-	@mkdir -p build/wasm-web web/public
+wasm-web: submodules enet-src
+	@mkdir -p build/wasm-web/enet web/public
+	set -e; for f in $(ENET_CORE_SRC); do \
+	  $(CLANG) --target=wasm32-wasip1 --sysroot=$(WASI_SYSROOT) -O2 \
+	    -I$(ENET_SRC_DIR)/include -c $(ENET_SRC_DIR)/$$f -o build/wasm-web/enet/$${f%.c}.o; \
+	done
 	$(CLANG) --target=wasm32-wasip1 --sysroot=$(WASI_SYSROOT) -O2 \
-	  -c src/web/enet_stub.c -o build/wasm-web/enet_stub.o
+	  -I$(ENET_SRC_DIR)/include -c src/web/enet_web.c -o build/wasm-web/enet/enet_web.o
 	$(CLANG) --target=wasm32-wasip1 --sysroot=$(WASI_SYSROOT) -O2 \
 	  -c src/web/wasm_compat.c -o build/wasm-web/wasm_compat.o
 	$(LLVM_AR) rcs build/wasm-web/libwasm_compat.a \
-	  build/wasm-web/enet_stub.o build/wasm-web/wasm_compat.o
+	  build/wasm-web/enet/*.o build/wasm-web/wasm_compat.o
 	$(PPCWASM) $(WASM_COMMON_FLAGS) \
 	  -O2 -dUSE_WEB -dUSE_WEBGL -dUSE_WEBAUDIO -dWASM \
 	  $(D2DF_WASM_UNITS) \

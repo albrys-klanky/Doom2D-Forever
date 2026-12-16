@@ -1,4 +1,7 @@
-// Binaryen Asyncify runtime driver for single-yield Doom2DF main loop & nested ProcessLoading loops
+// Binaryen Asyncify runtime driver for single-yield Doom2DF main loop,
+// nested ProcessLoading loops, and Asyncify-aware ENet socket waits.
+// Includes an optional inline Web Worker ticker so a WebRTC browser Host
+// keeps running at ~36 FPS even when its browser tab is in the background.
 
 export interface AsyncifyExports {
   memory: WebAssembly.Memory;
@@ -24,6 +27,13 @@ export class AsyncifyRunner {
   private pendingYieldMs = -1;
   private stopped = false;
   private wakeCancel: (() => void) | null = null;
+  private sleepingForPositiveMs = false;
+
+  // Background keep-alive Web Worker for WebRTC browser Host (~36 Hz = 28ms)
+  private hostKeepAlive = false;
+  private keepAliveWorker: Worker | null = null;
+  private keepAliveWorkerUrl: string | null = null;
+  private workerTickCallbacks = new Set<() => void>();
 
   bind(exports: AsyncifyExports): void {
     this.exports = exports;
@@ -34,10 +44,72 @@ export class AsyncifyRunner {
   }
 
   /**
+   * Enables or disables background-tab 36 Hz ticking via a dedicated Web Worker
+   * so hosting a P2P match does not freeze when the host switches browser tabs.
+   */
+  setHostKeepAlive(enabled: boolean): void {
+    if (this.hostKeepAlive === enabled) return;
+    this.hostKeepAlive = enabled;
+
+    if (enabled) {
+      this.startKeepAliveWorker();
+    } else {
+      this.stopKeepAliveWorker();
+    }
+  }
+
+  private startKeepAliveWorker(): void {
+    if (this.keepAliveWorker || typeof Worker === 'undefined' || typeof Blob === 'undefined') return;
+    try {
+      const code = 'const id = setInterval(() => postMessage(0), 28); onmessage = () => clearInterval(id);';
+      const blob = new Blob([code], { type: 'application/javascript' });
+      const url = URL.createObjectURL(blob);
+      const worker = new Worker(url);
+      worker.onmessage = () => {
+        if (this.workerTickCallbacks.size === 0) return;
+        const cbs = Array.from(this.workerTickCallbacks);
+        this.workerTickCallbacks.clear();
+        for (const cb of cbs) cb();
+      };
+      this.keepAliveWorker = worker;
+      this.keepAliveWorkerUrl = url;
+    } catch {
+      // Fallback gracefully if Worker creation is blocked by CSP
+    }
+  }
+
+  private stopKeepAliveWorker(): void {
+    if (this.keepAliveWorker) {
+      try {
+        this.keepAliveWorker.postMessage('stop');
+        this.keepAliveWorker.terminate();
+      } catch {
+        // ignore
+      }
+      this.keepAliveWorker = null;
+    }
+    if (this.keepAliveWorkerUrl) {
+      URL.revokeObjectURL(this.keepAliveWorkerUrl);
+      this.keepAliveWorkerUrl = null;
+    }
+    this.workerTickCallbacks.clear();
+  }
+
+  /**
+   * Called when an inbound UDP packet arrives on NetRouter so any active
+   * enet_socket_wait(..., timeout > 0) resumes immediately with sub-ms latency.
+   */
+  wakeIfSleeping(): void {
+    if (this.sleepingForPositiveMs && this.wakeCancel) {
+      this.wakeCancel();
+    }
+  }
+
+  /**
    * Called from WASM import `d2df_web.sys_yield(ms)`:
-   * - ms < 0: end-of-frame vsync repaint yield (requestAnimationFrame)
-   * - ms === 0: short yield (requestAnimationFrame or macrotask)
-   * - ms > 0: sleep ms milliseconds
+   * - ms < 0: end-of-frame vsync repaint yield (requestAnimationFrame / background worker)
+   * - ms === 0: short yield (macrotask)
+   * - ms > 0: sleep ms milliseconds (interruptible by inbound network packets)
    */
   handleYield(ms: number): void {
     const exp = this.exports;
@@ -65,6 +137,7 @@ export class AsyncifyRunner {
 
   requestStop(): void {
     this.stopped = true;
+    this.stopKeepAliveWorker();
     if (this.wakeCancel) {
       this.wakeCancel();
       this.wakeCancel = null;
@@ -76,7 +149,23 @@ export class AsyncifyRunner {
 
     return new Promise<void>((resolve) => {
       if (ms < 0) {
-        // VSync repaint: wait for next animation frame (fallback timer if tab is backgrounded)
+        // VSync repaint: use background Worker tick when hosting in a hidden tab
+        if (this.hostKeepAlive && this.keepAliveWorker && typeof document !== 'undefined' && document.hidden) {
+          let done = false;
+          const finish = () => {
+            if (done) return;
+            done = true;
+            this.workerTickCallbacks.delete(finish);
+            clearTimeout(fallbackId);
+            this.wakeCancel = null;
+            resolve();
+          };
+          this.workerTickCallbacks.add(finish);
+          const fallbackId = window.setTimeout(finish, 40);
+          this.wakeCancel = finish;
+          return;
+        }
+
         let done = false;
         let rafId = 0;
         let timerId = 0;
@@ -89,11 +178,9 @@ export class AsyncifyRunner {
           resolve();
         };
         rafId = requestAnimationFrame(finish);
-        // Prevent frozen timers if tab is hidden and user exits/saves
-        timerId = window.setTimeout(finish, 120);
+        timerId = window.setTimeout(finish, this.hostKeepAlive ? 32 : 120);
         this.wakeCancel = finish;
       } else if (ms === 0) {
-        // Yield slice during loading / waiting loop
         const id = window.setTimeout(() => {
           this.wakeCancel = null;
           resolve();
@@ -105,15 +192,18 @@ export class AsyncifyRunner {
         };
       } else {
         const clamped = Math.min(ms, 2000);
-        const id = window.setTimeout(() => {
-          this.wakeCancel = null;
-          resolve();
-        }, clamped);
-        this.wakeCancel = () => {
+        this.sleepingForPositiveMs = true;
+        let done = false;
+        const finish = () => {
+          if (done) return;
+          done = true;
+          this.sleepingForPositiveMs = false;
           clearTimeout(id);
           this.wakeCancel = null;
           resolve();
         };
+        const id = window.setTimeout(finish, clamped);
+        this.wakeCancel = finish;
       }
     });
   }
@@ -122,21 +212,24 @@ export class AsyncifyRunner {
     const exp = this.exports;
     if (!exp) throw new Error('AsyncifyRunner not bound');
 
-    while (!this.stopped) {
-      exp._start();
+    try {
+      while (!this.stopped) {
+        exp._start();
 
-      if (this.state === STATE_UNWINDING) {
-        exp.asyncify_stop_unwind();
-        const delayMs = this.pendingYieldMs;
-        await this.waitNext(delayMs);
-        if (this.stopped) break;
-        onFrameTick?.();
-        this.state = STATE_REWINDING;
-        exp.asyncify_start_rewind(this.dataPtr);
-      } else {
-        // _start() returned normally without unwinding
-        break;
+        if (this.state === STATE_UNWINDING) {
+          exp.asyncify_stop_unwind();
+          const delayMs = this.pendingYieldMs;
+          await this.waitNext(delayMs);
+          if (this.stopped) break;
+          onFrameTick?.();
+          this.state = STATE_REWINDING;
+          exp.asyncify_start_rewind(this.dataPtr);
+        } else {
+          break;
+        }
       }
+    } finally {
+      this.stopKeepAliveWorker();
     }
   }
 }
