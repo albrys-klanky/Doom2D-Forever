@@ -26,9 +26,9 @@ D2DF_WASM_UNITS := \
   -Fisrc/shared -Fisrc/nogl -Fisrc/game -Fisrc/engine \
   -Fisrc/lib/vampimg -Fisrc/lib/vampimg/JpegLib -Fisrc/lib/vampimg/ZLib
 
-.PHONY: all toolchain submodules poc wasm-headless wasm-headless-asyncify native-headless test clean
+.PHONY: all toolchain submodules poc wasm-headless wasm-headless-asyncify wasm-web assets web-build native-headless test clean
 
-all: submodules poc wasm-headless native-headless
+all: submodules poc wasm-headless wasm-web native-headless
 
 toolchain:
 	bash scripts/setup-wasm-toolchain.sh
@@ -85,6 +85,7 @@ wasm-headless: submodules
 	  -dHEADLESS -dUSE_SYSSTUB -dUSE_GLSTUB -dUSE_SOUNDSTUB -dWASM \
 	  $(D2DF_WASM_UNITS) \
 	  -k-Lbuild/wasm-headless -k-lwasm_compat -k-L$(WASI_SYSROOT)/lib/wasm32-wasip1 -k-lc -k$(CLANG_RT_LIB) \
+	  '-k--wrap=SYSUTILS_$$$$_MAYBEUPDATELASTOSERROR$$LONGINT$$$$LONGINT' \
 	  -FUbuild/wasm-headless -obuild/wasm-headless/Doom2DF.wasm \
 	  src/game/Doom2DF.lpr
 	wasm-validate build/wasm-headless/Doom2DF.wasm
@@ -93,6 +94,40 @@ wasm-headless-asyncify: wasm-headless
 	$(WASM_METADCE) -f tests/wasm-poc/metadce.json build/wasm-headless/Doom2DF.wasm -o build/wasm-headless/Doom2DF_nojpsi.wasm
 	$(WASM_OPT) --asyncify -O2 build/wasm-headless/Doom2DF_nojpsi.wasm -o build/wasm-headless/Doom2DF_asyncify.wasm
 	wasm-validate build/wasm-headless/Doom2DF_asyncify.wasm
+
+# ------------------------------------------------------------------------------
+# Stage 1 Full Web Build: USE_WEB + USE_WEBGL + USE_WEBAUDIO + Asyncify
+# ------------------------------------------------------------------------------
+wasm-web: submodules
+	@mkdir -p build/wasm-web web/public
+	$(CLANG) --target=wasm32-wasip1 --sysroot=$(WASI_SYSROOT) -O2 \
+	  -c src/web/enet_stub.c -o build/wasm-web/enet_stub.o
+	$(CLANG) --target=wasm32-wasip1 --sysroot=$(WASI_SYSROOT) -O2 \
+	  -c src/web/wasm_compat.c -o build/wasm-web/wasm_compat.o
+	$(LLVM_AR) rcs build/wasm-web/libwasm_compat.a \
+	  build/wasm-web/enet_stub.o build/wasm-web/wasm_compat.o
+	$(PPCWASM) $(WASM_COMMON_FLAGS) \
+	  -O2 -dUSE_WEB -dUSE_WEBGL -dUSE_WEBAUDIO -dWASM \
+	  $(D2DF_WASM_UNITS) \
+	  -k-Lbuild/wasm-web -k-lwasm_compat -k-L$(WASI_SYSROOT)/lib/wasm32-wasip1 -k-lc -k$(CLANG_RT_LIB) \
+	  '-k--wrap=SYSUTILS_$$$$_MAYBEUPDATELASTOSERROR$$LONGINT$$$$LONGINT' \
+	  -k--export=d2df_asyncify_buf_ptr -k--export=d2df_asyncify_buf_size \
+	  -FUbuild/wasm-web -obuild/wasm-web/Doom2DF_raw.wasm \
+	  src/game/Doom2DF.lpr
+	wasm-validate build/wasm-web/Doom2DF_raw.wasm
+	$(WASM_METADCE) -f src/web/metadce-web.json build/wasm-web/Doom2DF_raw.wasm -o build/wasm-web/Doom2DF_nojpsi.wasm
+	$(WASM_OPT) --asyncify --pass-arg=asyncify-imports@d2df_web.sys_yield -O2 \
+	  build/wasm-web/Doom2DF_nojpsi.wasm -o build/wasm-web/Doom2DF.wasm
+	wasm-validate build/wasm-web/Doom2DF.wasm
+	cp build/wasm-web/Doom2DF.wasm web/public/doom2df.wasm
+	@ls -lh build/wasm-web/Doom2DF_raw.wasm build/wasm-web/Doom2DF.wasm
+
+assets:
+	python3 scripts/fetch-df-assets.py --out web/public/assets
+
+web-build: wasm-web assets
+	npm --prefix web install
+	npm --prefix web run build
 
 # ------------------------------------------------------------------------------
 # Native Linux x86_64 regression check (headless stub)
@@ -107,7 +142,7 @@ native-headless: submodules
 	  -FUbuild/native-headless -obuild/native-headless/Doom2DF \
 	  src/game/Doom2DF.lpr
 
-test: poc wasm-headless-asyncify native-headless
+test: poc wasm-headless-asyncify wasm-web native-headless
 	@set -e; mkdir -p build/wasm-smoke build/native-smoke; \
 	check_smoke() { \
 	  local label="$$1"; local log="$$2"; shift 2; \
@@ -130,3 +165,4 @@ test: poc wasm-headless-asyncify native-headless
 
 clean:
 	rm -rf build
+

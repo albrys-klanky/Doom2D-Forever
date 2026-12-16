@@ -28,6 +28,8 @@ uses
   {$I e_input_stub.inc}
 {$ELSEIF DEFINED(USE_SDL2)}
   {$I e_input_sdl2.inc}
+{$ELSEIF DEFINED(USE_WEB)}
+  {$I e_input_web.inc}
 {$ELSE}
   {$ERROR e_input driver not implemented?}
 {$ENDIF}
