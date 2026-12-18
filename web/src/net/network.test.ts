@@ -1,0 +1,290 @@
+import { spawn } from 'node:child_process';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { describe, expect, it, vi } from 'vitest';
+import {
+  BRIDGE_FRAME_HEADER_LEN,
+  decodeBridgeUdpFrame,
+  encodeBridgeUdpFrame,
+  parseCertHashHex,
+  parseServerAddress,
+  validateBridgeUrl,
+} from './bridge';
+import {
+  beToIpv4,
+  decodeUdpFrame,
+  encodeUdpFrame,
+  ipv4ToBe,
+  NetRouter,
+  VIRTUAL_HOST_IP,
+} from './router';
+import {
+  decodeManualSdp,
+  encodeManualSdp,
+  generateRoomCode,
+  isValidRoomCode,
+  normalizeRoomCode,
+  validateSignalingUrl,
+} from './signaling';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const SIGNALING_SCRIPT = path.resolve(__dirname, '../../../scripts/signaling-server.mjs');
+
+describe('NetRouter Virtual IPv4 UDP & ENet Socket Layer', () => {
+  it('converts IPv4 dotted-quad <-> ENet network byte order uint32 identically to C', () => {
+    expect(ipv4ToBe('0.0.0.0')).toBe(0x00000000);
+    expect(ipv4ToBe('127.0.0.1')).toBe(0x0100007f);
+    expect(ipv4ToBe('10.200.0.1')).toBe(0x0100c80a);
+    expect(ipv4ToBe('10.201.0.42')).toBe(0x2a00c90a);
+    expect(ipv4ToBe('255.255.255.255')).toBe(0xffffffff);
+    expect(beToIpv4(0x2a00c90a)).toBe('10.201.0.42');
+    expect(ipv4ToBe('256.0.0.1')).toBeNull();
+    expect(ipv4ToBe('1.2.3')).toBeNull();
+  });
+
+  it('routes loopback, 10.200/24 P2P, and 10.201/16 Bridge packets & triggers wake callback', () => {
+    const router = new NetRouter();
+    const mem = new WebAssembly.Memory({ initial: 1 });
+    router.setMemory(mem);
+    const imp = router.createImports() as Record<string, (...args: any[]) => any>;
+
+    const p2pTx: Array<{ dst: number; port: number; data: Uint8Array }> = [];
+    const bridgeTx: Array<{ dst: number; port: number; data: Uint8Array }> = [];
+    const wakeSpy = vi.fn();
+
+    router.setP2PHandler((dst, port, _src, payload) => {
+      p2pTx.push({ dst, port, data: payload });
+      return true;
+    });
+    router.setBridgeHandler((dst, port, _src, payload) => {
+      bridgeTx.push({ dst, port, data: payload });
+      return true;
+    });
+    router.setOnIncomingWake(wakeSpy);
+
+    const fd1 = imp.net_socket_create(2);
+    const fd2 = imp.net_socket_create(2);
+    expect(imp.net_socket_bind(fd1, 0, 25666)).toBe(0);
+    expect(imp.net_socket_bind(fd2, 0, 25667)).toBe(0);
+
+    const u8 = new Uint8Array(mem.buffer);
+    u8.set([1, 2, 3, 4], 100);
+
+    // 1) Loopback delivery fd1 -> fd2
+    expect(imp.net_socket_send(fd1, ipv4ToBe('127.0.0.1')!, 25667, 100, 4)).toBe(4);
+    expect(wakeSpy).toHaveBeenCalledTimes(1);
+    expect(imp.net_socket_poll(fd2)).toBe(3); // readable(1) | writable(2)
+    expect(imp.net_socket_receive(fd2, 200, 204, 300, 64)).toBe(4);
+    expect(Array.from(u8.subarray(300, 304))).toEqual([1, 2, 3, 4]);
+
+    // 2) P2P subnet (10.200.0.1)
+    expect(imp.net_socket_send(fd1, ipv4ToBe(VIRTUAL_HOST_IP)!, 25666, 100, 4)).toBe(4);
+    expect(p2pTx.length).toBe(1);
+    expect(p2pTx[0].dst).toBe(ipv4ToBe('10.200.0.1'));
+
+    // 3) Bridge subnet (10.201.0.1)
+    expect(imp.net_socket_send(fd1, ipv4ToBe('10.201.0.1')!, 25666, 100, 4)).toBe(4);
+    expect(bridgeTx.length).toBe(1);
+    expect(bridgeTx[0].dst).toBe(ipv4ToBe('10.201.0.1'));
+
+    // UDP frame codec roundtrip
+    const frame = encodeUdpFrame(49152, 25666, new Uint8Array([9, 8, 7]));
+    const dec = decodeUdpFrame(frame);
+    expect(dec).not.toBeNull();
+    expect(dec!.srcPort).toBe(49152);
+    expect(dec!.dstPort).toBe(25666);
+    expect(Array.from(dec!.payload)).toEqual([9, 8, 7]);
+  });
+
+  it('recycles FDs within POSIX FD_SETSIZE (1..1023) and rejects exhaustion cleanly', () => {
+    const router = new NetRouter();
+    const imp = router.createImports() as Record<string, (...args: any[]) => any>;
+    const fds: number[] = [];
+
+    for (let i = 0; i < 1023; i++) {
+      const fd = imp.net_socket_create(2);
+      expect(fd).toBeGreaterThanOrEqual(1);
+      expect(fd).toBeLessThanOrEqual(1023);
+      fds.push(fd);
+    }
+    // 1024th socket must return -1 (exhausted)
+    expect(imp.net_socket_create(2)).toBe(-1);
+
+    // Destroy one FD and verify it is recycled
+    expect(imp.net_socket_destroy(fds[42])).toBe(0);
+    const recycled = imp.net_socket_create(2);
+    expect(recycled).toBe(fds[42]);
+  });
+});
+
+describe('Bridge Protocol Frame Parity & Validation', () => {
+  it('encodes/decodes 10-byte Bridge UDP frames matching Rust bridge/src/protocol.rs', () => {
+    const peerIpBe = ipv4ToBe('10.201.0.5')!; // bytes [10, 201, 0, 5]
+    const payload = new Uint8Array([0x01, 0x02, 0xde, 0xad, 0xbe, 0xef]);
+    const frame = encodeBridgeUdpFrame(peerIpBe, 51234, 25666, payload);
+
+    expect(frame.byteLength).toBe(BRIDGE_FRAME_HEADER_LEN + payload.byteLength);
+    // Header layout: [version=1, type=1, ip0, ip1, ip2, ip3, srcHi, srcLo, dstHi, dstLo]
+    expect(Array.from(frame.subarray(0, 10))).toEqual([
+      1, 1, 10, 201, 0, 5, 0xc8, 0x22, 0x64, 0x42,
+    ]);
+
+    const decoded = decodeBridgeUdpFrame(frame);
+    expect(decoded).not.toBeNull();
+    expect(decoded!.peerIpBe).toBe(peerIpBe);
+    expect(decoded!.srcPort).toBe(51234);
+    expect(decoded!.dstPort).toBe(25666);
+    expect(Array.from(decoded!.payload)).toEqual(Array.from(payload));
+
+    // Reject truncated, wrong-version, and >4096B frames
+    expect(decodeBridgeUdpFrame(new Uint8Array(10))).toBeNull();
+    const badVer = frame.slice();
+    badVer[0] = 2;
+    expect(decodeBridgeUdpFrame(badVer)).toBeNull();
+    expect(decodeBridgeUdpFrame(new Uint8Array(BRIDGE_FRAME_HEADER_LEN + 4097))).toBeNull();
+  });
+
+  it('validates bridge URLs, server addresses, and SHA-256 cert hashes', () => {
+    expect(validateBridgeUrl('wss://bridge.example.com/ws').transport).toBe('websocket');
+    expect(validateBridgeUrl('https://bridge.example.com:4433/wt').transport).toBe('webtransport');
+    expect(() => validateBridgeUrl('http://insecure.example.com')).toThrow();
+
+    expect(parseServerAddress('play.doom2d.org')).toEqual({ host: 'play.doom2d.org', port: 25666 });
+    expect(parseServerAddress('198.51.100.10:25700')).toEqual({ host: '198.51.100.10', port: 25700 });
+    expect(() => parseServerAddress('http://evil.com:25666')).toThrow();
+    expect(() => parseServerAddress('host:99999')).toThrow();
+
+    const hash = parseCertHashHex('aa:bb:'.repeat(16));
+    expect(hash).toHaveLength(32);
+    expect(() => parseCertHashHex('not-hex')).toThrow();
+  });
+});
+
+describe('Manual SDP Codec (gzip + zip-bomb defense) & Room Codes', () => {
+  it('roundtrips compressed SDP offer/answer and rejects decompressed >64 KiB zip bombs', async () => {
+    const sdp = 'v=0\r\no=- 123456 2 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\n';
+    const token = await encodeManualSdp('offer', sdp);
+    expect(token.startsWith('D2DF1:')).toBe(true);
+    const decoded = await decodeManualSdp(token);
+    expect(decoded).toEqual({ v: 1, t: 'offer', s: sdp });
+
+    // Construct a small gzip bomb (>64 KiB of zeros compressed to ~150 bytes)
+    const bombPayload = new Uint8Array(96 * 1024);
+    const cs = new CompressionStream('gzip');
+    const writer = cs.writable.getWriter();
+    await writer.write(bombPayload);
+    await writer.close();
+    const gzBytes = new Uint8Array(await new Response(cs.readable).arrayBuffer());
+    const b64url = Buffer.from(gzBytes).toString('base64url');
+    await expect(decodeManualSdp(`D2DF1:z:${b64url}`)).rejects.toThrow(/размер/i);
+  });
+
+  it('normalizes and validates room codes & signaling URLs', () => {
+    const code = generateRoomCode(6);
+    expect(isValidRoomCode(code)).toBe(true);
+    expect(normalizeRoomCode(' ab-12_cd ')).toBe('AB12CD');
+    expect(isValidRoomCode('AB')).toBe(false);
+    expect(validateSignalingUrl('wss://sig.doom2d.org')).toBe('wss://sig.doom2d.org/');
+    expect(() => validateSignalingUrl('https://sig.doom2d.org')).toThrow();
+  });
+});
+
+describe('Live scripts/signaling-server.mjs Integration', () => {
+  it('enforces star topology, relays host<->client signals, and tears down room on host exit', async () => {
+    const port = 19100 + Math.floor(Math.random() * 500);
+    const proc = spawn(process.execPath, [SIGNALING_SCRIPT], {
+      env: { ...process.env, PORT: String(port), HOST: '127.0.0.1' },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+
+    await new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error('signaling server startup timeout')), 5000);
+      proc.stdout.on('data', (d) => {
+        if (String(d).includes(String(port))) {
+          clearTimeout(timer);
+          resolve();
+        }
+      });
+      proc.on('exit', (c) => {
+        clearTimeout(timer);
+        reject(new Error(`signaling server exited early: ${c}`));
+      });
+    });
+
+    const openWs = () =>
+      new Promise<{ ws: WebSocket; msgs: any[]; nextMsg: () => Promise<any> }>((resolve, reject) => {
+        const ws = new WebSocket(`ws://127.0.0.1:${port}`);
+        const msgs: any[] = [];
+        const waiters: Array<(m: any) => void> = [];
+        ws.addEventListener('message', (ev) => {
+          const parsed = JSON.parse(String(ev.data));
+          if (waiters.length > 0) waiters.shift()!(parsed);
+          else msgs.push(parsed);
+        });
+        ws.addEventListener('open', () =>
+          resolve({
+            ws,
+            msgs,
+            nextMsg: () =>
+              msgs.length > 0
+                ? Promise.resolve(msgs.shift()!)
+                : new Promise((res, rej) => {
+                    const t = setTimeout(() => rej(new Error('ws message timeout')), 4000);
+                    waiters.push((m) => {
+                      clearTimeout(t);
+                      res(m);
+                    });
+                  }),
+          })
+        );
+        ws.addEventListener('error', (e) => reject(e));
+      });
+
+    try {
+      const host = await openWs();
+      host.ws.send(JSON.stringify({ type: 'create', room: 'TEST42' }));
+      const created = await host.nextMsg();
+      expect(created.type).toBe('created');
+      expect(created.room).toBe('TEST42');
+
+      const c1 = await openWs();
+      c1.ws.send(JSON.stringify({ type: 'join', room: 'TEST42' }));
+      const j1 = await c1.nextMsg();
+      expect(j1.type).toBe('joined');
+      expect(j1.hostId).toBe(created.peerId);
+      const pj1 = await host.nextMsg();
+      expect(pj1).toEqual({ type: 'peer-joined', peerId: j1.peerId });
+
+      const c2 = await openWs();
+      c2.ws.send(JSON.stringify({ type: 'join', room: 'TEST42' }));
+      const j2 = await c2.nextMsg();
+      expect(j2.type).toBe('joined');
+      await host.nextMsg(); // peer-joined for c2
+
+      // Star topology: client-to-client signal MUST be dropped (never delivered to c2)
+      c1.ws.send(JSON.stringify({ type: 'signal', to: j2.peerId, payload: { kind: 'offer', sdp: 'v=0\r\n' } }));
+
+      // Star topology: client-to-host signal MUST be relayed
+      c1.ws.send(JSON.stringify({ type: 'signal', to: created.peerId, payload: { kind: 'offer', sdp: 'v=0\r\n' } }));
+      const relayed = await host.nextMsg();
+      expect(relayed).toEqual({
+        type: 'signal',
+        from: j1.peerId,
+        payload: { kind: 'offer', sdp: 'v=0\r\n' },
+      });
+
+      expect(c2.msgs).toHaveLength(0);
+
+      // Host leaving notifies clients
+      host.ws.close();
+      const left1 = await c1.nextMsg();
+      expect(left1.type).toBe('peer-left');
+      expect(left1.peerId).toBe(created.peerId);
+
+      c1.ws.close();
+      c2.ws.close();
+    } finally {
+      proc.kill('SIGTERM');
+    }
+  });
+});
