@@ -259,7 +259,7 @@ export class Doom2DFRuntime {
     return manifest;
   }
 
-  async start(opts: { lang: 'Russian' | 'English' }): Promise<void> {
+  async start(opts: { lang: 'Russian' | 'English'; execScript?: string }): Promise<void> {
     const myRunId = ++this.runId;
     if (this.running || this.asyncify || this.runPromise) {
       await this.stopInternal(false);
@@ -278,6 +278,7 @@ export class Doom2DFRuntime {
       '--con-stdout',
       '--lang',
       opts.lang,
+      ...(opts.execScript ? ["-exec", "/scene.cfg"] : []),
     ];
 
     const vfs = new WasiVfs(args, ['HOME=/', 'LANG=C'], {
@@ -294,6 +295,9 @@ export class Doom2DFRuntime {
         void deleteUserFile(path).then(() => this.callbacks.onUserDataChanged?.());
       },
     });
+    if (opts.execScript) {
+      vfs.writeFile("/scene.cfg", encodeCp1251(opts.execScript));
+    }
     this.vfs = vfs;
 
     try {

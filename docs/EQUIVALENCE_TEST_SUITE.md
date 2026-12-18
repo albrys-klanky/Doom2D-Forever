@@ -64,6 +64,20 @@
   * **M4 (Браузерный P2P на 3 игрока)**: реальный `scripts/signaling-server.mjs` + WASM Host (`10.200.0.1`) + WASM Client A (`10.200.0.2`) + WASM Client B (`10.200.0.3`): сигналинг, 3-сторонний кириллический чат, отключение и повторное подключение Client B.
   * **M5 (Инъекция сетевых сбоев)**: 10% потерь, 5% дублирования, 10% переупорядочивания пакетов между Native Server и WASM Client через `d2df-bridge` — подтверждена строгая монотонная доставка всех 5/5 reliable-сообщений ENet без расхождений и сбоев.
 
+### Уровень 5 — Скриншотная визуальная эквивалентность (Native OpenGL vs Web WebGL2, PR #9)
+* `tests/equivalence/visual/run-visual-equivalence.mjs` + `tests/equivalence/visual/image-compare.mjs` (zero-dependency PNG/XWD кодеки, метрики **SSIM**, **PSNR**, **MAE**, **% совпадения пикселей**, генерация diff-изображений `*-{native,web,diff}.png`):
+  * Эталон: реальная графическая сборка Native Linux OpenGL/SDL2 (`make -f Makefile.wasm native-opengl`), запущенная в изолированном `Xvfb 800x600x24` с Mesa `llvmpipe`.
+  * Веб-версия: реальный собранный бандл `web/dist` + `Doom2DF.wasm`, запущенный в headless Chromium (SwiftShader WebGL2) по CDP при точном разрешении `800x600` (`pixelScale=1x`).
+  * Проверенные сценарии и измеренные показатели:
+    * **V1 (`title_en`)** — титульный экран и английские шрифты меню: **SSIM 0.9998**, **PSNR 62.34 dB**, **Match 100.00%**.
+    * **V2 (`title_ru`)** — титульный экран и русские шрифты CP1251: **SSIM 0.9998**, **PSNR 62.34 dB**, **Match 100.00%**.
+    * **V3 (`map01_paused`)** — геймплей MAP01 (небо, тайлы, монстры, спрайт игрока, HUD, оверлей паузы): **SSIM 0.9996**, **PSNR 52.99 dB**, **Match 99.97%**.
+    * **V4 (`map02_giveall`)** — геймплей MAP02 + `give all` (второй тайлсет, полная панель оружия/боеприпасов): **SSIM 0.9998**, **PSNR 53.18 dB**, **Match 99.97%**.
+    * **V5 (`map05_blend`)** — геймплей MAP05 (сложная геометрия и альфа-блендинг полупрозрачных жидкостей): **SSIM 0.9997**, **PSNR 53.01 dB**, **Match 99.97%**.
+    * **V6 (`map01_automap`)** — автокарта/миникарта (векторный рендер примитивов и наложение): **SSIM 0.9996**, **PSNR 53.00 dB**, **Match 99.97%**.
+    * **V7 (`console_cyrillic`)** — открытая консоль (альфа-подложка + ASCII и кириллица CP1251): **SSIM 0.9996**, **PSNR 59.08 dB**, **Match 100.00%**.
+    * **V8 (`mp_crossplay_map01`)** — живой мультиплеерный кроссплей (Native Dedicated Server + Native OpenGL Client vs Web WebGL2 Client через мост): **SSIM 0.9923**, **PSNR 34.75 dB**, **Match 99.48%**.
+
 ---
 
 ## 3. Команды запуска
@@ -79,4 +93,5 @@ make -f Makefile.wasm test-web
 make -f Makefile.wasm test-bridge
 make -f Makefile.wasm test-singleplayer
 make -f Makefile.wasm test-multiplayer
+make -f Makefile.wasm test-visual
 ```

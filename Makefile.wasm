@@ -26,7 +26,7 @@ D2DF_WASM_UNITS := \
   -Fisrc/shared -Fisrc/nogl -Fisrc/game -Fisrc/engine \
   -Fisrc/lib/vampimg -Fisrc/lib/vampimg/JpegLib -Fisrc/lib/vampimg/ZLib
 
-.PHONY: all toolchain submodules enet-src poc wasm-headless wasm-headless-asyncify wasm-web assets web-build bridge native-headless test test-upstream test-core test-web test-bridge test-singleplayer test-multiplayer test-equivalence clean
+.PHONY: all toolchain submodules enet-src poc wasm-headless wasm-headless-asyncify wasm-web assets web-build bridge native-headless native-opengl test test-upstream test-core test-web test-bridge test-singleplayer test-multiplayer test-visual test-equivalence clean
 
 all: submodules poc wasm-headless wasm-web native-headless
 
@@ -148,6 +148,17 @@ web-build: wasm-web assets
 	npm --prefix web run build
 
 # ------------------------------------------------------------------------------
+# Native Linux x86_64 OpenGL/SDL2 build (reference renderer for screenshot equivalence)
+native-opengl: submodules
+	@mkdir -p build/native-opengl
+	fpc -O2 -dUSE_SDL2 -dUSE_OPENGL -dUSE_SOUNDSTUB \
+	  -Fusrc/game -Fusrc/engine -Fusrc/shared -Fusrc/sfs -Fusrc/nogl -Fusrc/lib/enet -Fusrc/lib/sdl2 \
+	  -Fusrc/lib/vampimg -Fusrc/lib/vampimg/JpegLib -Fusrc/lib/vampimg/ZLib \
+	  -Fisrc/shared -Fisrc/nogl -Fisrc/game -Fisrc/engine \
+	  -Fisrc/lib/vampimg -Fisrc/lib/vampimg/JpegLib -Fisrc/lib/vampimg/ZLib \
+	  -FUbuild/native-opengl -obuild/native-opengl/Doom2DF \
+	  src/game/Doom2DF.lpr
+
 # Native Linux x86_64 regression check (headless stub)
 # ------------------------------------------------------------------------------
 native-headless: submodules
@@ -202,7 +213,10 @@ test-singleplayer: wasm-web native-headless
 test-multiplayer: wasm-web native-headless
 	node tests/equivalence/multiplayer/run-mp-equivalence.mjs
 
-test-equivalence: test-upstream test-core test-web test-bridge test-singleplayer test-multiplayer
+test-visual: web-build native-opengl native-headless
+	node tests/equivalence/visual/run-visual-equivalence.mjs
+
+test-equivalence: test-upstream test-core test-web test-bridge test-singleplayer test-multiplayer test-visual
 
 clean:
 	rm -rf build
