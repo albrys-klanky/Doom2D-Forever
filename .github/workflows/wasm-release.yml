@@ -104,10 +104,14 @@ jobs:
           node-version: "22"
           cache: npm
           cache-dependency-path: web/package-lock.json
-      - name: Install libenet runtime for native engine execution
+      - name: Install native runtime, Xvfb, Mesa llvmpipe & SDL2/OpenGL deps
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq --no-install-recommends libenet7
+          sudo apt-get install -y -qq --no-install-recommends \
+            libenet7 libenet-dev fp-compiler fp-units-rtl fp-units-base fp-units-fcl fp-units-gfx fp-utils \
+            libsdl2-dev libgl1-mesa-dev libgl1-mesa-dri xvfb
+      - name: Build Native OpenGL reference binary for screenshot equivalence
+        run: make -f Makefile.wasm native-opengl
       - name: Run Live Singleplayer Equivalence Suite (Native vs WASM)
         run: node tests/equivalence/singleplayer/run-sp-equivalence.mjs
       - name: Run Live Multiplayer & Crossplay Equivalence Suite (M1-M5)
@@ -116,6 +120,17 @@ jobs:
         run: |
           npm --prefix web ci
           npm --prefix web run build
+      - name: Run Screenshot-Based Visual Equivalence Suite (Native OpenGL vs Web WebGL2, V1-V8)
+        run: |
+          VISUAL_ARTIFACTS_DIR=build/visual-artifacts \
+          BRIDGE_BIN=bridge/target/release/d2df-bridge \
+          node tests/equivalence/visual/run-visual-equivalence.mjs
+      - name: Upload visual diff screenshots on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: doom2df-visual-diff-artifacts
+          path: build/visual-artifacts
       - name: Upload complete web release bundle
         uses: actions/upload-artifact@v4
         with:
