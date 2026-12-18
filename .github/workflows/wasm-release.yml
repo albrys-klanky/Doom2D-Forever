@@ -12,12 +12,12 @@ permissions:
 
 jobs:
   bridge-rust:
-    name: Rust Bridge (Tests + Release)
+    name: Rust Bridge (Unit + Multiplayer Integration Tests + Release)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
-      - name: Run unit tests
+      - name: Run unit & multiplayer bridge integration tests
         run: cargo test --features webtransport --locked --manifest-path bridge/Cargo.toml
       - name: Build release binary
         run: cargo build --release --features webtransport --locked --manifest-path bridge/Cargo.toml
@@ -28,7 +28,7 @@ jobs:
           path: bridge/target/release/d2df-bridge
 
   web-frontend:
-    name: Web PWA Frontend (TypeScript + Vite + Audit)
+    name: Web PWA Frontend (Vitest + TypeScript + Vite + Audit)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -39,6 +39,8 @@ jobs:
           cache-dependency-path: web/package-lock.json
       - name: Install web dependencies
         run: npm --prefix web ci
+      - name: Run Vitest runtime, driver & network tests
+        run: npm --prefix web test
       - name: Typecheck & build PWA bundle
         run: npm --prefix web run build
       - name: Verify PWA build outputs
@@ -53,7 +55,7 @@ jobs:
         run: npm --prefix web audit --omit=dev
 
   native-regression:
-    name: Native Linux x86_64 Regression
+    name: Native Linux x86_64 Regression & Upstream IdPool Test
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -64,26 +66,52 @@ jobs:
             fp-compiler fp-units-rtl fp-units-base fp-units-fcl fp-utils libenet-dev
       - name: Build native headless binary
         run: make -f Makefile.wasm native-headless
+      - name: Run compiling upstream shared test (test_idpool)
+        run: |
+          mkdir -p build/tests/upstream-native
+          fpc -O2 -dHEADLESS -dUSE_SYSSTUB -dUSE_GLSTUB -dUSE_SOUNDSTUB \
+            -Fusrc/shared -Fisrc/shared -FUbuild/tests/upstream-native \
+            -obuild/tests/upstream-native/test_idpool src/shared/tests/test_idpool.dpr
+          ./build/tests/upstream-native/test_idpool
 
   wasm-release-package:
-    name: Full WASM + DF-Assets Release Bundle
+    name: Full WASM + Crossplay Equivalence Suite & Release Bundle
     if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')
     needs: [bridge-rust, web-frontend, native-regression]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: d2df-bridge-linux-x86_64
+          path: bridge/target/release
+      - name: Mark bridge binary executable
+        run: chmod +x bridge/target/release/d2df-bridge
       - name: Build WASM toolchain image
         run: docker build -f Dockerfile.wasm -t d2df-wasm-builder .
-      - name: Compile Doom2DF.wasm & fetch DF-Assets
+      - name: Compile Doom2DF.wasm, Native binary & fetch DF-Assets
         run: |
           docker run --rm -u "$(id -u):$(id -g)" -e HOME=/tmp \
             -v "${{ github.workspace }}:/src" -w /src d2df-wasm-builder \
-            bash -lc "make -f Makefile.wasm wasm-web assets"
+            bash -lc "make -f Makefile.wasm wasm-web native-headless assets"
+      - name: Run Upstream + Core Pascal + ENet ABI Equivalence Tests (Native vs WASM)
+        run: |
+          docker run --rm -u "$(id -u):$(id -g)" -e HOME=/tmp \
+            -v "${{ github.workspace }}:/src" -w /src d2df-wasm-builder \
+            bash -lc "make -f Makefile.wasm test-upstream test-core"
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
           cache: npm
           cache-dependency-path: web/package-lock.json
+      - name: Install libenet runtime for native engine execution
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends libenet7
+      - name: Run Live Singleplayer Equivalence Suite (Native vs WASM)
+        run: node tests/equivalence/singleplayer/run-sp-equivalence.mjs
+      - name: Run Live Multiplayer & Crossplay Equivalence Suite (M1-M5)
+        run: BRIDGE_BIN=bridge/target/release/d2df-bridge node tests/equivalence/multiplayer/run-mp-equivalence.mjs
       - name: Build complete production web/dist with WASM & DF-Assets
         run: |
           npm --prefix web ci
