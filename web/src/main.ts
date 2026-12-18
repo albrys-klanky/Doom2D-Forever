@@ -1034,9 +1034,54 @@ class Doom2DFApp {
     logBox.appendChild(div);
     logBox.scrollTop = logBox.scrollHeight;
   }
+
+  /**
+   * Localhost-only automation hook for visual/screenshot equivalence testing (?testHook=1).
+   * Inactive in production deployments.
+   */
+  public attachLocalTestHook(): void {
+    const host = window.location.hostname;
+    const isLocal = host === "127.0.0.1" || host === "localhost";
+    if (!isLocal || !new URLSearchParams(window.location.search).has("testHook")) return;
+
+    (window as unknown as Record<string, unknown>).__d2dfTest = {
+      start: async (opts: { lang?: GameLang; width?: number; height?: number; execScript?: string } = {}) => {
+        const w = opts.width ?? 800;
+        const h = opts.height ?? 600;
+        const header = this.root.querySelector<HTMLElement>("header");
+        if (header) header.style.display = "none";
+        const mainEl = this.canvas.parentElement;
+        if (mainEl) {
+          mainEl.style.width = `${w}px`;
+          mainEl.style.height = `${h}px`;
+          mainEl.style.flex = "none";
+          mainEl.style.position = "relative";
+        }
+        this.overlayEl.classList.add("hidden");
+        this.pixelScale = "1x";
+        this.runtime.setPixelScaleMode("1x");
+        this.lang = opts.lang ?? "English";
+        this.logs = [];
+        await this.runtime.start({ lang: this.lang, execScript: opts.execScript });
+      },
+      exec: (cmd: string) => {
+        this.runtime.queueConsoleCommand(cmd);
+      },
+      connectBridge: async (opts: { bridgeUrl: string; targetHost: string; targetPort: number; token?: string }) => {
+        return await this.runtime.getBridge().connectProxy(opts);
+      },
+      getLogs: () => this.logs.map((l) => l.line),
+      getCanvasSize: () => ({ width: this.canvas.width, height: this.canvas.height }),
+      captureCanvasPng: () => this.canvas.toDataURL("image/png"),
+      stop: async () => {
+        await this.runtime.stop();
+      },
+    };
+  }
 }
 
 const appRoot = document.querySelector<HTMLElement>('#app');
 if (appRoot) {
-  new Doom2DFApp(appRoot);
+  const app = new Doom2DFApp(appRoot);
+  app.attachLocalTestHook();
 }
