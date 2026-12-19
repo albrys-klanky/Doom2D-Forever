@@ -4,6 +4,8 @@ import {
   type AssetLoadProgress,
   type AssetManifest,
 } from '../assets/dfAssets';
+import { DEFAULT_GAME_PORT, NetRouter, VIRTUAL_HOST_IP } from '../net/router';
+import { P2PNetworkManager, type P2PSnapshot } from '../net/webrtc';
 import { deleteUserFile, putUserFile } from '../wasi/idb';
 import { WasiExit, WasiVfs } from '../wasi/vfs';
 import { AsyncifyRunner, type AsyncifyExports } from './asyncify';
@@ -12,6 +14,16 @@ import { WebAudioHost } from './webaudio';
 import { WebGL2Host } from './webgl2';
 
 export type EngineStatus = 'idle' | 'loading-assets' | 'loading-wasm' | 'running' | 'stopped' | 'error';
+export type NetGameMode = 'DM' | 'TDM' | 'CTF' | 'COOP';
+
+export interface HostGameOptions {
+  wad: string;
+  map: string;
+  mode: NetGameMode;
+  port?: number;
+  localPlayers?: number;
+  serverName?: string;
+}
 
 export interface RuntimeCallbacks {
   onStatus?: (status: EngineStatus, detail?: string) => void;
@@ -21,30 +33,95 @@ export interface RuntimeCallbacks {
   onUserDataChanged?: () => void;
   onGamepadChange?: (count: number) => void;
   onShowKeyboard?: (show: boolean) => void;
+  onP2PStateChange?: (snapshot: P2PSnapshot) => void;
+  onP2PHostChannelOpen?: () => void;
+  onP2PError?: (message: string) => void;
 }
 
 const utf8Decoder = new TextDecoder('utf-8');
 
+const CP1251_EXTRA: Record<number, number> = {
+  0x0401: 0xa8, // Ё
+  0x0451: 0xb8, // ё
+  0x2116: 0xb9, // №
+  0x00ab: 0xab, // «
+  0x00bb: 0xbb, // »
+  0x2013: 0x96, // –
+  0x2014: 0x97, // —
+  0x2026: 0x85, // …
+  0x0404: 0xaa, // Є
+  0x0454: 0xba, // є
+  0x0406: 0xb2, // І
+  0x0456: 0xb3, // і
+  0x0407: 0xaf, // Ї
+  0x0457: 0xbf, // ї
+  0x040e: 0xa1, // Ў
+  0x045e: 0xa2, // ў
+};
+
+/**
+ * Encodes a JS string into Windows-1251 bytes matching Doom2DF's internal console & VFS encoding.
+ */
+function encodeCp1251(str: string): Uint8Array {
+  const out = new Uint8Array(str.length);
+  for (let i = 0; i < str.length; i++) {
+    const code = str.charCodeAt(i);
+    if (code < 0x80) {
+      out[i] = code;
+    } else if (code >= 0x0410 && code <= 0x044f) {
+      // А..Я (0xC0..0xDF), а..я (0xE0..0xFF)
+      out[i] = code - 0x0410 + 0xc0;
+    } else {
+      out[i] = CP1251_EXTRA[code] ?? 0x3f; // '?'
+    }
+  }
+  return out;
+}
+
+function sanitizeConsoleToken(raw: string): string {
+  return raw.replace(/[\r\n;"']/g, '').trim();
+}
+
+function quoteConsoleArg(raw: string): string {
+  const clean = sanitizeConsoleToken(raw);
+  return `"${clean}"`;
+}
+
 export class Doom2DFRuntime {
   private canvas: HTMLCanvasElement;
   private callbacks: RuntimeCallbacks;
-
   private vfs: WasiVfs | null = null;
   private glHost: WebGL2Host;
   private audioHost: WebAudioHost;
   private inputHost: InputHost;
+  private netRouter: NetRouter;
+  private p2p: P2PNetworkManager;
   private asyncify: AsyncifyRunner | null = null;
   private compiledModule: WebAssembly.Module | null = null;
   private startPerfTime = 0;
   private running = false;
   private runId = 0;
   private runPromise: Promise<void> | null = null;
+  private cmdQueue: string[] = [];
 
   constructor(canvas: HTMLCanvasElement, callbacks: RuntimeCallbacks = {}) {
     this.canvas = canvas;
     this.callbacks = callbacks;
     this.glHost = new WebGL2Host(canvas);
     this.audioHost = new WebAudioHost();
+    this.netRouter = new NetRouter();
+    this.p2p = new P2PNetworkManager(this.netRouter, {
+      onStateChange: (snap) => {
+        this.asyncify?.setHostKeepAlive(snap.role === 'host');
+        this.callbacks.onP2PStateChange?.(snap);
+      },
+      onHostChannelOpen: () => {
+        this.callbacks.onP2PHostChannelOpen?.();
+      },
+      onError: (msg) => {
+        this.callbacks.onP2PError?.(msg);
+      },
+    });
     this.inputHost = new InputHost(canvas, {
       onUnlockAudio: () => this.audioHost.unlock(),
       onGamepadChange: (count) => this.callbacks.onGamepadChange?.(count),
@@ -64,6 +141,14 @@ export class Doom2DFRuntime {
     return this.audioHost;
   }
 
+  getNetRouter(): NetRouter {
+    return this.netRouter;
+  }
+
+  getP2P(): P2PNetworkManager {
+    return this.p2p;
+  }
+
   isRunning(): boolean {
     return this.running;
   }
@@ -74,6 +159,58 @@ export class Doom2DFRuntime {
 
   setPixelScaleMode(mode: 'auto' | '1x' | '2x'): void {
     this.inputHost.setPixelScaleMode(mode);
+  }
+
+  /**
+   * Queues a native Doom2DF console command for execution in sys_HandleEvents() (1 command per tick).
+   */
+  queueConsoleCommand(cmd: string): void {
+    const clean = cmd.replace(/[\r\n]/g, ' ').trim();
+    if (!clean || clean.length > 480) return;
+    if (this.cmdQueue.length >= 64) {
+      this.cmdQueue.shift();
+    }
+    this.cmdQueue.push(clean);
+  }
+
+  startHostGame(opts: HostGameOptions): void {
+    const wad = sanitizeConsoleToken(opts.wad) || 'doom2d.pk3';
+    const map = sanitizeConsoleToken(opts.map).replace(/\s+/g, '').toUpperCase() || 'MAP01';
+    const port =
+      Number.isInteger(opts.port) && opts.port! >= 1 && opts.port! <= 65535
+        ? opts.port!
+        : DEFAULT_GAME_PORT;
+    const localPlayers = opts.localPlayers === 0 ? 0 : opts.localPlayers === 2 ? 2 : 1;
+    const serverName = sanitizeConsoleToken(opts.serverName || 'Doom2DF Web P2P');
+
+    this.asyncify?.setHostKeepAlive(true);
+    this.queueConsoleCommand('disconnect');
+    this.queueConsoleCommand('endgame');
+    this.queueConsoleCommand('sv_public 0');
+    if (serverName) {
+      this.queueConsoleCommand(`sv_name ${quoteConsoleArg(serverName)}`);
+    }
+    this.queueConsoleCommand(`g_gamemode ${opts.mode}`);
+    this.queueConsoleCommand(`host 0.0.0.0 ${port} ${quoteConsoleArg(wad)} ${quoteConsoleArg(map)} ${localPlayers}`);
+  }
+
+  connectToP2PHost(port = DEFAULT_GAME_PORT, password = ''): void {
+    const p = Number.isInteger(port) && port >= 1 && port <= 65535 ? port : DEFAULT_GAME_PORT;
+    const pw = sanitizeConsoleToken(password);
+    this.queueConsoleCommand('disconnect');
+    this.queueConsoleCommand('endgame');
+    this.queueConsoleCommand(
+      pw ? `connect ${VIRTUAL_HOST_IP} ${p} ${quoteConsoleArg(pw)}` : `connect ${VIRTUAL_HOST_IP} ${p}`
+    );
+  }
+
+  leaveNetGame(): void {
+    this.asyncify?.setHostKeepAlive(false);
+    this.p2p.stop();
+    if (this.running) {
+      this.queueConsoleCommand('disconnect');
+      this.queueConsoleCommand('endgame');
+    }
   }
 
   async preloadAssets(): Promise<AssetManifest> {
@@ -147,9 +284,15 @@ export class Doom2DFRuntime {
       const asyncify = new AsyncifyRunner();
       this.asyncify = asyncify;
       this.startPerfTime = performance.now();
+      this.cmdQueue.length = 0;
+
+      // Wake Asyncify sleep loop immediately when an incoming network packet arrives
+      this.netRouter.clearSockets();
+      this.netRouter.setOnIncomingWake(() => {
+        asyncify.wakeIfSleeping();
+      });
 
       let wasmMemory: WebAssembly.Memory | null = null;
-
       const readCString = (ptr: number): string => {
         if (!wasmMemory || ptr === 0) return '';
         const mem = new Uint8Array(wasmMemory.buffer);
@@ -161,6 +304,7 @@ export class Doom2DFRuntime {
       const d2dfWebImports: Record<string, WebAssembly.ImportValue> = {
         ...this.glHost.createImports(),
         ...this.audioHost.createImports(),
+        ...this.netRouter.createImports(),
 
         sys_init: () => {
           this.inputHost.attach();
@@ -200,6 +344,19 @@ export class Doom2DFRuntime {
           return this.inputHost.pollNextEvent(wasmMemory, evTypePtr, aPtr, bPtr, cPtr);
         },
 
+        sys_poll_cmd: (bufPtr: number, maxLen: number): number => {
+          if (!wasmMemory || bufPtr === 0 || maxLen <= 1 || this.cmdQueue.length === 0) {
+            return 0;
+          }
+          const next = this.cmdQueue.shift()!;
+          const encoded = encodeCp1251(next);
+          const copyLen = Math.min(encoded.byteLength, maxLen - 1);
+          const mem = new Uint8Array(wasmMemory.buffer);
+          mem.set(encoded.subarray(0, copyLen), bufPtr);
+          mem[bufPtr + copyLen] = 0;
+          return copyLen;
+        },
+
         sys_yield: (ms: number) => {
           asyncify.handleYield(ms);
         },
@@ -229,12 +386,13 @@ export class Doom2DFRuntime {
       vfs.setMemory(wasmMemory);
       this.glHost.setMemory(wasmMemory);
       this.audioHost.setMemory(wasmMemory);
+      this.netRouter.setMemory(wasmMemory);
       asyncify.bind(exports);
+      asyncify.setHostKeepAlive(this.p2p.getRole() === 'host');
 
       this.running = true;
       this.callbacks.onStatus?.('running');
 
-      // Run Asyncify main loop in tracked promise guarded by myRunId
       const loopPromise = asyncify
         .run(() => {
           this.inputHost.pollGamepads();
@@ -298,6 +456,9 @@ export class Doom2DFRuntime {
 
   private cleanupAfterExit(): void {
     this.running = false;
+    this.cmdQueue.length = 0;
+    this.netRouter.setOnIncomingWake(null);
+    this.netRouter.clearSockets();
     this.inputHost.detach();
     this.audioHost.release();
     this.glHost.quit();

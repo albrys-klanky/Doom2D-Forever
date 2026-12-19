@@ -7,6 +7,7 @@ import {
   HardDrive,
   Maximize2,
   Minimize2,
+  Network,
   Play,
   RotateCcw,
   Trash2,
@@ -25,9 +26,10 @@ import {
   type WadTargetDir,
 } from './assets/dfAssets';
 import { Doom2DFRuntime, type EngineStatus } from './engine/runtime';
+import { NetworkLobbyController } from './net/lobbyUi';
 import { getAllUserFiles, type UserFileRecord } from './wasi/idb';
 
-type DrawerTab = 'wads' | 'saves' | 'controls';
+type DrawerTab = 'network' | 'wads' | 'saves' | 'controls';
 type PixelScale = 'auto' | '1x' | '2x';
 type GameLang = 'Russian' | 'English';
 
@@ -55,6 +57,8 @@ class Doom2DFApp {
   private root: HTMLElement;
   private canvas!: HTMLCanvasElement;
   private runtime!: Doom2DFRuntime;
+  private lobby!: NetworkLobbyController;
+  private netRefreshTimer = 0;
 
   private lang: GameLang = (localStorage.getItem('d2df_lang') as GameLang) || 'Russian';
   private pixelScale: PixelScale = (localStorage.getItem('d2df_scale') as PixelScale) || 'auto';
@@ -92,6 +96,9 @@ class Doom2DFApp {
     this.renderShell();
     this.initRuntime();
     void this.refreshUserFiles();
+    if (this.lobby.hasInviteRoom()) {
+      this.openDrawer('network');
+    }
     void this.runtime.preloadAssets().catch((err: unknown) => {
       const msg = err instanceof Error ? err.message : String(err);
       this.updateStatus('error', msg);
@@ -140,10 +147,15 @@ class Doom2DFApp {
         </div>
 
         <div class="flex items-center gap-1.5">
+          <button data-drawer="network" type="button"
+            class="drawer-open-btn h-8 px-2.5 flex items-center gap-1.5 bg-[#1b212a] hover:bg-[#242c38] border border-[#2a3340] text-xs font-medium text-[#e2e8f0] cursor-pointer">
+            ${iconSvg(Network, 'w-3.5 h-3.5 text-[#e8482b]')}
+            <span class="hidden sm:inline">Сеть P2P</span>
+          </button>
           <button data-drawer="wads" type="button"
             class="drawer-open-btn h-8 px-2.5 flex items-center gap-1.5 bg-[#1b212a] hover:bg-[#242c38] border border-[#2a3340] text-xs font-medium text-[#e2e8f0] cursor-pointer">
             ${iconSvg(FolderArchive, 'w-3.5 h-3.5 text-[#f5a623]')}
-            <span class="hidden sm:inline">WAD / Карты</span>
+            <span class="hidden md:inline">WAD</span>
           </button>
           <button data-drawer="saves" type="button"
             class="drawer-open-btn h-8 px-2.5 flex items-center gap-1.5 bg-[#1b212a] hover:bg-[#242c38] border border-[#2a3340] text-xs font-medium text-[#e2e8f0] cursor-pointer">
@@ -153,7 +165,7 @@ class Doom2DFApp {
           <button data-drawer="controls" type="button"
             class="drawer-open-btn h-8 px-2.5 flex items-center gap-1.5 bg-[#1b212a] hover:bg-[#242c38] border border-[#2a3340] text-xs font-medium text-[#e2e8f0] cursor-pointer">
             ${iconSvg(Gamepad2, 'w-3.5 h-3.5 text-[#cbd5e1]')}
-            <span class="hidden lg:inline">Управление</span>
+            <span class="hidden xl:inline">Управление</span>
           </button>
         </div>
       </header>
@@ -173,7 +185,7 @@ class Doom2DFApp {
                   DOOM 2D FOREVER
                 </h2>
                 <p id="overlay-sub" class="text-xs text-[#8e99a8]">
-                  Официальный порт движка Free Pascal на WebAssembly + WebGL2 + Web Audio
+                  Официальный порт движка Free Pascal на WebAssembly + WebGL2 + Web Audio + WebRTC P2P
                 </p>
               </div>
             </div>
@@ -187,15 +199,20 @@ class Doom2DFApp {
               </div>
             </div>
 
-            <div class="flex items-center gap-2.5">
+            <div class="flex items-center gap-2">
               <button id="btn-play" type="button"
                 class="flex-1 h-11 bg-[#e8482b] hover:bg-[#f0563a] disabled:opacity-50 disabled:cursor-not-allowed text-white font-semibold text-sm tracking-wide uppercase flex items-center justify-center gap-2 cursor-pointer transition-colors">
                 ${iconSvg(Play, 'w-4 h-4')}
                 <span>Играть</span>
               </button>
+              <button id="btn-open-net-cta" type="button"
+                class="h-11 px-3.5 bg-[#1b212a] hover:bg-[#242c38] border border-[#2a3340] text-[#e2e8f0] text-sm font-medium flex items-center gap-1.5 cursor-pointer transition-colors">
+                ${iconSvg(Network, 'w-4 h-4 text-[#e8482b]')}
+                <span>P2P</span>
+              </button>
               <button id="btn-open-wads-cta" type="button"
-                class="h-11 px-4 bg-[#1b212a] hover:bg-[#242c38] border border-[#2a3340] text-[#e2e8f0] text-sm font-medium cursor-pointer transition-colors">
-                Свой WAD
+                class="h-11 px-3.5 bg-[#1b212a] hover:bg-[#242c38] border border-[#2a3340] text-[#e2e8f0] text-sm font-medium cursor-pointer transition-colors">
+                WAD
               </button>
             </div>
 
@@ -220,12 +237,13 @@ class Doom2DFApp {
 
       <!-- Slide-over side drawer -->
       <aside id="side-drawer"
-        class="fixed top-[52px] right-0 bottom-0 w-full max-w-[420px] bg-[#14181e] border-l border-[#242b35] z-30 transform translate-x-full transition-transform duration-200 flex flex-col">
+        class="fixed top-[52px] right-0 bottom-0 w-full max-w-[430px] bg-[#14181e] border-l border-[#242b35] z-30 transform translate-x-full transition-transform duration-200 flex flex-col">
         <div class="h-11 px-3 border-b border-[#242b35] flex items-center justify-between shrink-0">
           <div class="flex items-center gap-1">
-            <button data-tab="wads" class="tab-btn px-2.5 py-1.5 text-xs font-semibold cursor-pointer">WAD / Карты</button>
-            <button data-tab="saves" class="tab-btn px-2.5 py-1.5 text-xs font-semibold cursor-pointer">Сохранения</button>
-            <button data-tab="controls" class="tab-btn px-2.5 py-1.5 text-xs font-semibold cursor-pointer">Управление</button>
+            <button data-tab="network" class="tab-btn px-2 py-1.5 text-xs font-semibold cursor-pointer">Сеть P2P</button>
+            <button data-tab="wads" class="tab-btn px-2 py-1.5 text-xs font-semibold cursor-pointer">WAD</button>
+            <button data-tab="saves" class="tab-btn px-2 py-1.5 text-xs font-semibold cursor-pointer">Сохранения</button>
+            <button data-tab="controls" class="tab-btn px-2 py-1.5 text-xs font-semibold cursor-pointer">Управление</button>
           </div>
           <button id="btn-close-drawer" type="button" class="p-1.5 text-[#8e99a8] hover:text-white cursor-pointer" title="Закрыть">
             ${iconSvg(X, 'w-4 h-4')}
@@ -289,6 +307,30 @@ class Doom2DFApp {
           this.canvas.focus();
         }
       },
+      onP2PStateChange: (snap) => {
+        this.lobby?.onSnapshot(snap);
+        if (this.drawerOpen && this.drawerTab === 'network') {
+          this.renderDrawerContent();
+        }
+      },
+      onP2PHostChannelOpen: () => {
+        void this.lobby?.onHostChannelOpen();
+      },
+      onP2PError: (msg) => {
+        this.showToast(msg);
+      },
+    });
+
+    this.lobby = new NetworkLobbyController(this.runtime, {
+      ensureEngineRunning: async () => {
+        if (!this.runtime.isRunning()) {
+          this.logs = [];
+          await this.runtime.start({ lang: this.lang });
+        }
+      },
+      showToast: (msg) => this.showToast(msg),
+      closeDrawer: () => this.closeDrawer(),
+      getUserFiles: () => this.userFiles,
     });
 
     this.runtime.setPixelScaleMode(this.pixelScale);
@@ -299,6 +341,10 @@ class Doom2DFApp {
   private bindHeaderEvents(): void {
     this.playBtnEl.addEventListener('click', () => {
       void this.launchGame();
+    });
+
+    this.root.querySelector('#btn-open-net-cta')?.addEventListener('click', () => {
+      this.openDrawer('network');
     });
 
     this.root.querySelector('#btn-open-wads-cta')?.addEventListener('click', () => {
@@ -448,6 +494,7 @@ class Doom2DFApp {
     this.drawerEl.classList.remove('translate-x-full');
     this.syncDrawerTabs();
     void this.refreshUserFiles().then(() => this.renderDrawerContent());
+    this.syncNetRefreshTimer();
   }
 
   private closeDrawer(): void {
@@ -455,6 +502,23 @@ class Doom2DFApp {
     this.drawerEl.classList.add('translate-x-full');
     this.runtime.setCaptured(true);
     this.canvas.focus();
+    this.syncNetRefreshTimer();
+  }
+
+  private syncNetRefreshTimer(): void {
+    clearInterval(this.netRefreshTimer);
+    if (this.drawerOpen && this.drawerTab === 'network') {
+      this.netRefreshTimer = window.setInterval(() => {
+        if (this.drawerOpen && this.drawerTab === 'network' && this.runtime.getP2P().getRole() !== 'idle') {
+          this.lobby.onSnapshot(this.runtime.getP2P().getSnapshot());
+          // Avoid wiping text inputs while user is typing a manual SDP answer
+          const activeTag = document.activeElement?.tagName;
+          if (activeTag !== 'TEXTAREA' && activeTag !== 'INPUT') {
+            this.renderDrawerContent();
+          }
+        }
+      }, 1500);
+    }
   }
 
   private showToast(msg: string): void {
@@ -537,7 +601,11 @@ class Doom2DFApp {
   }
 
   private renderDrawerContent(): void {
-    if (this.drawerTab === 'wads') {
+    this.syncNetRefreshTimer();
+    if (this.drawerTab === 'network') {
+      this.lobby.onSnapshot(this.runtime.getP2P().getSnapshot());
+      this.lobby.render(this.drawerBodyEl);
+    } else if (this.drawerTab === 'wads') {
       this.renderWadsTab();
     } else if (this.drawerTab === 'saves') {
       this.renderSavesTab();

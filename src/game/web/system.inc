@@ -20,7 +20,7 @@ uses
   {$INCLUDE ../../nogl/noGLuses.inc}
   e_log, e_graphics, e_input, {$IFDEF ENABLE_SOUND}e_sound,{$ENDIF}
   g_main, g_basic, g_options, g_language,
-  g_window, g_console, g_game, g_menu, g_gui, g_touch;
+  g_window, g_console, g_game, g_net, g_menu, g_gui, g_touch;
 
 const
   WEB_EV_KEYDOWN     = 1;
@@ -43,6 +43,7 @@ function  web_sys_poll_event(evType, a, b, c: pcint): cint; cdecl; external 'd2d
 procedure web_sys_yield(ms: cint); cdecl; external 'd2df_web' name 'sys_yield';
 procedure web_sys_set_title(title: PChar); cdecl; external 'd2df_web' name 'sys_set_title';
 procedure web_sys_set_vsync(yes: cint); cdecl; external 'd2df_web' name 'sys_set_vsync';
+function  web_sys_poll_cmd(buf: PAnsiChar; maxLen: cint): cint; cdecl; external 'd2df_web' name 'sys_poll_cmd';
 
 var
   webWindowInited: Boolean = False;
@@ -184,7 +185,11 @@ end;
 
 function sys_HandleEvents (): Boolean;
 var
-  evType, a, b, c: cint;
+  evType, a, b, c, cmdLen: cint;
+  cmdBuf: array [0..511] of AnsiChar;
+  cmdStr: AnsiString;
+const
+  inCmd: Boolean = False;
 begin
   Result := webQuitRequested;
   while web_sys_poll_event(@evType, @a, @b, @c) <> 0 do
@@ -218,6 +223,22 @@ begin
       WEB_EV_JOY_DEVICE:
         if (a >= 0) and (a < e_MaxJoys) then
           e_JoystickAvailable[a] := (b <> 0);
+    end;
+  end;
+
+  if (not Result) and (not inCmd) and g_Net_IsNetworkAvailable() then
+  begin
+    cmdLen := web_sys_poll_cmd(@cmdBuf[0], SizeOf(cmdBuf) - 1);
+    if (cmdLen > 0) and (cmdLen < SizeOf(cmdBuf)) then
+    begin
+      cmdBuf[cmdLen] := #0;
+      SetString(cmdStr, PAnsiChar(@cmdBuf[0]), cmdLen);
+      inCmd := True;
+      try
+        g_Console_Process(cmdStr, False);
+      finally
+        inCmd := False;
+      end;
     end;
   end;
 end;
