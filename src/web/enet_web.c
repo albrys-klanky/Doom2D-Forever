@@ -23,38 +23,43 @@
 /* --------------------------------------------------------------------------
  * Browser host imports (module "d2df_web")
  * -------------------------------------------------------------------------- */
+#ifdef D2DF_ENET_STANDALONE_TEST
+#define D2DF_WEB_IMPORT(name)
+#else
+#define D2DF_WEB_IMPORT(name) __attribute__((import_module("d2df_web"), import_name(name)))
+#endif
 
 extern double web_sys_get_ticks(void)
-    __attribute__((import_module("d2df_web"), import_name("sys_get_ticks")));
+    D2DF_WEB_IMPORT("sys_get_ticks");
 
 extern void web_sys_yield(int ms)
-    __attribute__((import_module("d2df_web"), import_name("sys_yield")));
+    D2DF_WEB_IMPORT("sys_yield");
 
 extern int web_net_socket_create(int sock_type)
-    __attribute__((import_module("d2df_web"), import_name("net_socket_create")));
+    D2DF_WEB_IMPORT("net_socket_create");
 
 extern int web_net_socket_bind(int sock, uint32_t host_be, uint32_t port)
-    __attribute__((import_module("d2df_web"), import_name("net_socket_bind")));
+    D2DF_WEB_IMPORT("net_socket_bind");
 
 extern int web_net_socket_get_address(int sock, uint32_t *host_be_out, uint32_t *port_out)
-    __attribute__((import_module("d2df_web"), import_name("net_socket_get_address")));
+    D2DF_WEB_IMPORT("net_socket_get_address");
 
 extern int web_net_socket_destroy(int sock)
-    __attribute__((import_module("d2df_web"), import_name("net_socket_destroy")));
+    D2DF_WEB_IMPORT("net_socket_destroy");
 
 extern int web_net_socket_send(int sock, uint32_t dst_host_be, uint32_t dst_port,
                                const uint8_t *data, uint32_t len)
-    __attribute__((import_module("d2df_web"), import_name("net_socket_send")));
+    D2DF_WEB_IMPORT("net_socket_send");
 
 extern int web_net_socket_receive(int sock, uint32_t *src_host_be_out, uint32_t *src_port_out,
                                   uint8_t *buf, uint32_t max_len)
-    __attribute__((import_module("d2df_web"), import_name("net_socket_receive")));
+    D2DF_WEB_IMPORT("net_socket_receive");
 
 extern int web_net_socket_poll(int sock)
-    __attribute__((import_module("d2df_web"), import_name("net_socket_poll")));
+    D2DF_WEB_IMPORT("net_socket_poll");
 
 extern int web_net_resolve_host(const char *name, uint32_t *host_be_out)
-    __attribute__((import_module("d2df_web"), import_name("net_resolve_host")));
+    D2DF_WEB_IMPORT("net_resolve_host");
 
 /* --------------------------------------------------------------------------
  * Time & Initialization
