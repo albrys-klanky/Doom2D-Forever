@@ -26,7 +26,7 @@ D2DF_WASM_UNITS := \
   -Fisrc/shared -Fisrc/nogl -Fisrc/game -Fisrc/engine \
   -Fisrc/lib/vampimg -Fisrc/lib/vampimg/JpegLib -Fisrc/lib/vampimg/ZLib
 
-.PHONY: all toolchain submodules enet-src poc wasm-headless wasm-headless-asyncify wasm-web assets web-build bridge native-headless test clean
+.PHONY: all toolchain submodules enet-src poc wasm-headless wasm-headless-asyncify wasm-web assets web-build bridge native-headless test test-upstream test-core test-web test-bridge test-singleplayer test-multiplayer test-equivalence clean
 
 all: submodules poc wasm-headless wasm-web native-headless
 
@@ -180,6 +180,29 @@ test: poc wasm-headless-asyncify wasm-web native-headless
 	  $(WASMTIME) --dir=build/wasm-smoke::/ build/wasm-headless/Doom2DF_asyncify.wasm --rw-dir / --ro-dir / --con-stdout; \
 	check_smoke "Native Doom2DF" build/native-smoke/native.log \
 	  build/native-headless/Doom2DF --rw-dir build/native-smoke --ro-dir build/native-smoke --con-stdout
+
+# ------------------------------------------------------------------------------
+# Native-vs-WASM Equivalence & Crossplay Verification Suite
+# ------------------------------------------------------------------------------
+test-upstream:
+	TOOLCHAIN_DIR=$(TOOLCHAIN_DIR) bash tests/equivalence/run-upstream-tests.sh
+
+test-core: enet-src
+	TOOLCHAIN_DIR=$(TOOLCHAIN_DIR) bash tests/equivalence/run-core-equivalence.sh
+
+test-web:
+	npm --prefix web test
+
+test-bridge:
+	cargo test --features webtransport --locked --manifest-path bridge/Cargo.toml
+
+test-singleplayer: wasm-web native-headless
+	node tests/equivalence/singleplayer/run-sp-equivalence.mjs
+
+test-multiplayer: wasm-web native-headless bridge
+	node tests/equivalence/multiplayer/run-mp-equivalence.mjs
+
+test-equivalence: test-upstream test-core test-web test-bridge test-singleplayer test-multiplayer
 
 clean:
 	rm -rf build
