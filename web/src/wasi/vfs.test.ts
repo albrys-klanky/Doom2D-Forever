@@ -1,3 +1,6 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { normalizeVfsPath, shouldPersistPath, WasiExit, WasiVfs } from './vfs';
 
@@ -57,10 +60,22 @@ describe('WASI VFS & Persistence Policy', () => {
     const u8 = new Uint8Array(mem.buffer);
     const enc = new TextEncoder();
 
-    // args_sizes_get & args_get
+    // args_sizes_get & args_get (verify pointer table and null-terminated strings)
     expect(imp.args_sizes_get(0, 4)).toBe(0);
     expect(dv.getUint32(0, true)).toBe(2);
     expect(imp.args_get(16, 64)).toBe(0);
+    const dec = new TextDecoder();
+    const readCStr = (ptr: number) => {
+      let end = ptr;
+      while (u8[end] !== 0) end++;
+      return dec.decode(u8.subarray(ptr, end));
+    };
+    const arg0Ptr = dv.getUint32(16, true);
+    const arg1Ptr = dv.getUint32(20, true);
+    expect(arg0Ptr).toBe(64);
+    expect(readCStr(arg0Ptr)).toBe('Doom2DF');
+    expect(arg1Ptr).toBe(64 + 'Doom2DF'.length + 1);
+    expect(readCStr(arg1Ptr)).toBe('--con-stdout');
 
     // fd_write to stdout (fd=1)
     const msg = enc.encode('CON: Hello WASI\n');
@@ -99,10 +114,20 @@ describe('WASI VFS & Persistence Policy', () => {
     expect(onPersistWrite).toHaveBeenCalledTimes(1);
     expect(imp.path_unlink_file(3, 512, cfgName.length)).toBe(0);
 
-    // Path traversal via path_open must be rejected (not escape root)
-    const badPath = enc.encode('../secret.txt');
-    u8.set(badPath, 900);
-    expect(imp.path_open(3, 0, 900, badPath.length, 0, 0n, 0n, 0, 600)).not.toBe(0);
+    // Path traversal must not escape the in-memory VFS root to a real sibling file on host OS
+    const tmpHostDir = fs.mkdtempSync(path.join(os.tmpdir(), 'd2df-vfs-escape-'));
+    const hostSecret = path.join(tmpHostDir, 'secret.txt');
+    fs.writeFileSync(hostSecret, 'TOP_SECRET_HOST_DATA', 'utf8');
+    try {
+      const relTraversal = enc.encode(`..${hostSecret}`);
+      u8.set(relTraversal, 900);
+      expect(imp.path_open(3, 0, 900, relTraversal.length, 0, 0n, 0n, 0, 600)).not.toBe(0);
+      const absTraversal = enc.encode('../secret.txt');
+      u8.set(absTraversal, 900);
+      expect(imp.path_open(3, 0, 900, absTraversal.length, 0, 0n, 0n, 0, 600)).not.toBe(0);
+    } finally {
+      fs.rmSync(tmpHostDir, { recursive: true, force: true });
+    }
 
     // proc_exit throws WasiExit with exact code
     expect(() => imp.proc_exit(42)).toThrow(WasiExit);

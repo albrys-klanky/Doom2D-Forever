@@ -159,12 +159,32 @@ describe('WebGL2Host Driver Equivalence & State Management', () => {
     const uploaded = gl.texImage2D.mock.calls[0][8] as Uint8Array;
     expect(Array.from(uploaded)).toEqual([255, 0, 128, 255, 10, 20, 30, 255]);
 
-    // Quit must delete textures/FBOs/RBOs/VAO/VBO/program cleanly and allow clean re-init
+    // Quit must delete GPU resources, reset GL pipeline bindings and clear JS state mirrors
     imp.gl_quit();
     expect(gl.deleteTexture).toHaveBeenCalled();
     expect(gl.deleteProgram).toHaveBeenCalled();
     expect(gl.deleteVertexArray).toHaveBeenCalled();
     expect(gl.deleteBuffer).toHaveBeenCalled();
+    expect(gl.bindFramebuffer).toHaveBeenCalledWith(gl.FRAMEBUFFER, null);
+    expect(gl.bindTexture).toHaveBeenCalledWith(gl.TEXTURE_2D, null);
+    expect(gl.useProgram).toHaveBeenCalledWith(null);
+    expect(gl.disable).toHaveBeenCalledWith(gl.BLEND);
+    expect(gl.disable).toHaveBeenCalledWith(gl.SCISSOR_TEST);
+    expect(gl.colorMask).toHaveBeenCalledWith(true, true, true, true);
+    const anyHost = host as unknown as Record<string, any>;
+    expect(anyHost.textures.size).toBe(0);
+    expect(anyHost.fbos.size).toBe(0);
+    expect(anyHost.rbos.size).toBe(0);
+    expect(anyHost.program).toBeNull();
+    expect(anyHost.vao).toBeNull();
+    expect(anyHost.vbo).toBeNull();
+    expect(anyHost.gl).toBeNull();
+    expect(anyHost.tex2DEnabled).toBe(false);
+    expect(anyHost.alphaFunc).toBe(0x0207);
+    expect(anyHost.alphaRef).toBe(0.0);
+    expect(anyHost.pointSize).toBe(1.0);
+    expect(anyHost.boundTexId).toBe(0);
+    expect(anyHost.boundFboId).toBe(0);
 
     // Re-init after quit succeeds cleanly
     imp.gl_init();

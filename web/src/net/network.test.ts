@@ -176,7 +176,7 @@ describe('Manual SDP Codec (gzip + zip-bomb defense) & Room Codes', () => {
     await writer.close();
     const gzBytes = new Uint8Array(await new Response(cs.readable).arrayBuffer());
     const b64url = Buffer.from(gzBytes).toString('base64url');
-    await expect(decodeManualSdp(`D2DF1:z:${b64url}`)).rejects.toThrow(/размер/i);
+    await expect(decodeManualSdp(`D2DF1:z:${b64url}`)).rejects.toMatchObject({ code: 'SDP_TOO_LARGE' });
   });
 
   it('normalizes and validates room codes & signaling URLs', () => {
@@ -191,23 +191,33 @@ describe('Manual SDP Codec (gzip + zip-bomb defense) & Room Codes', () => {
 
 describe('Live scripts/signaling-server.mjs Integration', () => {
   it('enforces star topology, relays host<->client signals, and tears down room on host exit', async () => {
-    const port = 19100 + Math.floor(Math.random() * 500);
     const proc = spawn(process.execPath, [SIGNALING_SCRIPT], {
-      env: { ...process.env, PORT: String(port), HOST: '127.0.0.1' },
+      env: { ...process.env, PORT: '0', HOST: '127.0.0.1' },
       stdio: ['ignore', 'pipe', 'pipe'],
     });
 
-    await new Promise<void>((resolve, reject) => {
-      const timer = setTimeout(() => reject(new Error('signaling server startup timeout')), 5000);
+    let stderrBuf = '';
+    proc.stderr.on('data', (d) => {
+      stderrBuf += String(d);
+    });
+
+    const port = await new Promise<number>((resolve, reject) => {
+      let stdoutBuf = '';
+      const timer = setTimeout(
+        () => reject(new Error(`signaling server startup timeout\nstderr: ${stderrBuf}`)),
+        5000
+      );
       proc.stdout.on('data', (d) => {
-        if (String(d).includes(String(port))) {
+        stdoutBuf += String(d);
+        const m = stdoutBuf.match(/Listening on ws:\/\/127\.0\.0\.1:(\d+)/);
+        if (m) {
           clearTimeout(timer);
-          resolve();
+          resolve(Number(m[1]));
         }
       });
       proc.on('exit', (c) => {
         clearTimeout(timer);
-        reject(new Error(`signaling server exited early: ${c}`));
+        reject(new Error(`signaling server exited early (${c})\nstderr: ${stderrBuf}`));
       });
     });
 
@@ -284,7 +294,18 @@ describe('Live scripts/signaling-server.mjs Integration', () => {
       c1.ws.close();
       c2.ws.close();
     } finally {
-      proc.kill('SIGTERM');
+      if (proc.exitCode === null && proc.signalCode === null) {
+        await new Promise<void>((resolve) => {
+          const killTimer = setTimeout(() => {
+            try { proc.kill('SIGKILL'); } catch { /* ignore */ }
+          }, 2000);
+          proc.once('exit', () => {
+            clearTimeout(killTimer);
+            resolve();
+          });
+          try { proc.kill('SIGTERM'); } catch { clearTimeout(killTimer); resolve(); }
+        });
+      }
     }
   });
 });

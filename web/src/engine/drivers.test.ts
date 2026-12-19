@@ -69,7 +69,49 @@ describe('InputHost Event Queue & WASM Memory Marshalling', () => {
     expect(e4?.a).toBe('i'.charCodeAt(0));
 
     expect(poll()).toBeNull();
-    expect(WEB_EV_BLUR).toBe(5);
+  });
+
+  it('emits WEB_EV_BLUR when window loses focus after key press', () => {
+    const winListeners = new Map<string, Array<() => void>>();
+    const prevWin = (globalThis as any).window;
+    (globalThis as any).window = {
+      addEventListener: (ev: string, fn: () => void) => {
+        const list = winListeners.get(ev) ?? [];
+        list.push(fn);
+        winListeners.set(ev, list);
+      },
+      removeEventListener: vi.fn(),
+      setInterval,
+      clearInterval,
+    };
+    const canvas = {
+      width: 800,
+      height: 600,
+      clientWidth: 800,
+      clientHeight: 600,
+      getBoundingClientRect: () => ({ width: 800, height: 600 }),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    } as unknown as HTMLCanvasElement;
+
+    try {
+      const input = new InputHost(canvas);
+      input.attach();
+      const mem = new WebAssembly.Memory({ initial: 1 });
+      const dv = new DataView(mem.buffer);
+      input.sendSyntheticKey('KeyW', true);
+      expect(input.pollNextEvent(mem, 0, 4, 8, 12)).toBe(1);
+      expect(dv.getInt32(0, true)).toBe(WEB_EV_KEYDOWN);
+
+      // Simulate window blur event and verify WEB_EV_BLUR is queued for engine input reset
+      for (const fn of winListeners.get('blur') ?? []) fn();
+      expect(input.pollNextEvent(mem, 0, 4, 8, 12)).toBe(1);
+      expect(dv.getInt32(0, true)).toBe(WEB_EV_BLUR);
+      expect(input.pollNextEvent(mem, 0, 4, 8, 12)).toBe(0);
+      input.detach();
+    } finally {
+      (globalThis as any).window = prevWin;
+    }
   });
 });
 
@@ -135,6 +177,75 @@ describe('WebAudioHost Async Decode Race Guard & Channel Controls', () => {
       await Promise.resolve();
       await Promise.resolve();
       expect(startSpy).not.toHaveBeenCalled();
+
+      audio.release();
+    } finally {
+      (globalThis as any).window = prevWin;
+    }
+  });
+
+  it('ignores stale decodeAudioData completion when reloading the same sound ID mid-decode', async () => {
+    const resolvers: Array<(buf: AudioBuffer) => void> = [];
+    const startSpy = vi.fn();
+
+    class FakeAudioContext {
+      state = 'running';
+      sampleRate = 44100;
+      currentTime = 0;
+      destination = {};
+      resume = vi.fn(async () => {});
+      close = vi.fn(async () => {});
+      createGain = vi.fn(() => ({
+        gain: { setValueAtTime: vi.fn() },
+        connect: vi.fn(),
+        disconnect: vi.fn(),
+      }));
+      createStereoPanner = vi.fn(() => ({
+        pan: { setValueAtTime: vi.fn() },
+        connect: vi.fn(),
+        disconnect: vi.fn(),
+      }));
+      createBufferSource = vi.fn(() => ({
+        buffer: null as AudioBuffer | null,
+        loop: false,
+        onended: null,
+        connect: vi.fn(),
+        disconnect: vi.fn(),
+        start: startSpy,
+        stop: vi.fn(),
+      }));
+      decodeAudioData = vi.fn(() => new Promise<AudioBuffer>((res) => { resolvers.push(res); }));
+    }
+
+    const prevWin = (globalThis as any).window;
+    (globalThis as any).window = { AudioContext: FakeAudioContext };
+
+    try {
+      const audio = new WebAudioHost();
+      const mem = new WebAssembly.Memory({ initial: 1 });
+      audio.setMemory(mem);
+      const imp = audio.createImports() as Record<string, (...args: any[]) => any>;
+
+      new Uint8Array(mem.buffer).set([0x52, 0x49, 0x46, 0x46, 1, 0, 0, 0], 100);
+      expect(imp.snd_init(0)).toBe(1);
+      expect(imp.snd_load_mem(99, 100, 8, 0, 0)).toBe(1);
+      imp.snd_play(99, 1.0, 0.8, 0);
+
+      // Reload the SAME sound ID before the first decode finishes
+      expect(imp.snd_load_mem(99, 100, 8, 0, 0)).toBe(1);
+      expect(resolvers).toHaveLength(2);
+
+      // Resolving the OLD decode must NOT start playback
+      resolvers[0]({ duration: 1.0 } as AudioBuffer);
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(startSpy).not.toHaveBeenCalled();
+
+      // Resolving the NEW decode SHOULD start playback
+      resolvers[1]({ duration: 2.0 } as AudioBuffer);
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(startSpy).toHaveBeenCalledTimes(1);
 
       audio.release();
     } finally {

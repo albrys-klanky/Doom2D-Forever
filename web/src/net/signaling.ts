@@ -77,7 +77,9 @@ async function gunzipBytes(input: Uint8Array): Promise<Uint8Array> {
         total += value.byteLength;
         if (total > MAX_DECOMPRESSED_SDP_BYTES) {
           await reader.cancel();
-          throw new Error('Превышен допустимый размер распакованного SDP-кода.');
+          const err = new Error('Превышен допустимый размер распакованного SDP-кода.') as Error & { code: string };
+          err.code = 'SDP_TOO_LARGE';
+          throw err;
         }
         chunks.push(value);
       }
