@@ -24,6 +24,8 @@ unit e_sound;
   {$I e_sound_fmod.inc}
 {$ELSEIF DEFINED(USE_SOUNDSTUB)}
   {$I e_sound_stub.inc}
+{$ELSEIF DEFINED(USE_WEBAUDIO)}
+  {$I e_sound_web.inc}
 {$ELSE}
   {$ERROR e_sound driver not implemented?}
 {$ENDIF}

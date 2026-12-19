@@ -246,5 +246,8 @@ interface
 {$IFDEF USE_GLSTUB}
   {$I noGLSTUB.inc}
 {$ENDIF}
+{$IFDEF USE_WEBGL}
+  {$I noWEBGL.inc}
+{$ENDIF}
 
 end.
