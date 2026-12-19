@@ -25,6 +25,7 @@ import {
   type AssetManifest,
   type WadTargetDir,
 } from './assets/dfAssets';
+declare const __D2DF_ENABLE_TEST_HOOK__: boolean;
 import { Doom2DFRuntime, type EngineStatus } from './engine/runtime';
 import { TouchGamepadOverlay, type TouchMode } from './engine/touch';
 import { NetworkLobbyController } from './net/lobbyUi';
@@ -1040,8 +1041,11 @@ class Doom2DFApp {
    * Inactive in production deployments.
    */
   public attachLocalTestHook(): void {
+    // Хук включается только в dev-сборке или при явном VITE_ENABLE_TEST_HOOK=1 во время сборки.
+    if (!(import.meta.env.DEV || __D2DF_ENABLE_TEST_HOOK__)) return;
+    if (import.meta.env.DEV || __D2DF_ENABLE_TEST_HOOK__) {
     const host = window.location.hostname;
-    const isLocal = host === "127.0.0.1" || host === "localhost";
+    const isLocal = host === "127.0.0.1" || host === "localhost" || host === "[::1]" || host === "::1";
     if (!isLocal || !new URLSearchParams(window.location.search).has("testHook")) return;
 
     (window as unknown as Record<string, unknown>).__d2dfTest = {
@@ -1077,11 +1081,12 @@ class Doom2DFApp {
         await this.runtime.stop();
       },
     };
+    }
   }
 }
 
 const appRoot = document.querySelector<HTMLElement>('#app');
 if (appRoot) {
   const app = new Doom2DFApp(appRoot);
-  app.attachLocalTestHook();
+  if (import.meta.env.DEV || __D2DF_ENABLE_TEST_HOOK__) app.attachLocalTestHook();
 }

@@ -213,7 +213,7 @@ test-singleplayer: wasm-web native-headless
 test-multiplayer: wasm-web native-headless bridge
 	node tests/equivalence/multiplayer/run-mp-equivalence.mjs
 
-test-visual: web-build native-opengl native-headless
+test-visual: web-build native-opengl native-headless bridge
 	node tests/equivalence/visual/run-visual-equivalence.mjs
 
 test-equivalence: test-upstream test-core test-web test-bridge test-singleplayer test-multiplayer test-visual

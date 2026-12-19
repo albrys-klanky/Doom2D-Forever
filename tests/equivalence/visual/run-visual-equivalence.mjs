@@ -29,11 +29,9 @@ const ASSETS_DIR = process.env.ASSETS_DIR || path.join(ROOT_DIR, 'web/public/ass
 const ARTIFACTS_DIR = process.env.VISUAL_ARTIFACTS_DIR || '';
 const BRIDGE_BIN =
   process.env.BRIDGE_BIN ||
-  (fs.existsSync('/tmp/d2df-bridge-target/debug/d2df-bridge')
-    ? '/tmp/d2df-bridge-target/debug/d2df-bridge'
-    : fs.existsSync(path.join(ROOT_DIR, 'bridge/target/release/d2df-bridge'))
-      ? path.join(ROOT_DIR, 'bridge/target/release/d2df-bridge')
-      : path.join(ROOT_DIR, 'bridge/target/debug/d2df-bridge'));
+  (fs.existsSync(path.join(ROOT_DIR, 'bridge/target/release/d2df-bridge'))
+    ? path.join(ROOT_DIR, 'bridge/target/release/d2df-bridge')
+    : path.join(ROOT_DIR, 'bridge/target/debug/d2df-bridge'));
 
 const WIDTH = 800;
 const HEIGHT = 600;
@@ -146,8 +144,9 @@ async function startStaticWebServer(distDir) {
     const reqUrl = new URL(req.url || '/', `http://127.0.0.1:${port}`);
     let relPath = decodeURIComponent(reqUrl.pathname);
     if (relPath === '/') relPath = '/index.html';
-    const fullPath = path.resolve(distDir, '.' + relPath);
-    if (!fullPath.startsWith(path.resolve(distDir))) {
+    const resolvedDist = path.resolve(distDir);
+    const fullPath = path.resolve(resolvedDist, '.' + relPath);
+    if (fullPath !== resolvedDist && !fullPath.startsWith(resolvedDist + path.sep)) {
       res.writeHead(403);
       res.end('Forbidden');
       return;
@@ -178,23 +177,97 @@ async function startStaticWebServer(distDir) {
  * or a protocol-identical zero-dependency WS<->UDP proxy fallback speaking the exact
  * 10-byte `d2df-bridge` frame format so V8 crossplay visual tests run everywhere.
  */
+async function stopChildGracefully(proc, timeoutMs = 2000) {
+  if (!proc || proc.exitCode !== null || proc.signalCode !== null) return;
+  await new Promise((resolve) => {
+    const killTimer = setTimeout(() => {
+      try { proc.kill('SIGKILL'); } catch { /* ignore */ }
+    }, timeoutMs);
+    proc.once('exit', () => {
+      clearTimeout(killTimer);
+      resolve();
+    });
+    try { proc.kill('SIGTERM'); } catch { clearTimeout(killTimer); resolve(); }
+  });
+}
+
+async function startXvfb(fbDir) {
+  const proc = spawn(
+    'Xvfb',
+    ['-displayfd', '3', '-screen', '0', `${WIDTH}x${HEIGHT}x24`, '-fbdir', fbDir, '-nolisten', 'tcp'],
+    { stdio: ['ignore', 'ignore', 'pipe', 'pipe'] }
+  );
+  let stderrBuf = '';
+  proc.stderr.on('data', (d) => { stderrBuf += String(d); });
+  const displayNum = await new Promise((resolve, reject) => {
+    let out = '';
+    const timer = setTimeout(() => {
+      reject(new Error(`Xvfb startup timeout\nstderr: ${stderrBuf}`));
+    }, 5000);
+    proc.stdio[3].on('data', (chunk) => {
+      out += String(chunk);
+      const m = out.match(/(\d+)\s*\n/);
+      if (m) {
+        clearTimeout(timer);
+        resolve(Number(m[1]));
+      }
+    });
+    proc.once('exit', (code) => {
+      clearTimeout(timer);
+      reject(new Error(`Xvfb exited early (${code})\nstderr: ${stderrBuf}`));
+    });
+  });
+  return { proc, displayNum };
+}
+
 async function startVisualBridge(authToken) {
   const wsPort = await getFreeTcpPort();
   if (fs.existsSync(BRIDGE_BIN)) {
-    const proc = spawn(BRIDGE_BIN, ['--ws-bind', `127.0.0.1:${wsPort}`, '--auth-token', authToken], {
-      stdio: ['ignore', 'pipe', 'pipe'],
-    });
-    await sleep(300);
+    const proc = spawn(
+      BRIDGE_BIN,
+      [
+        '--ws-listen', `127.0.0.1:${wsPort}`,
+        '--tunnel-bind-ip', '127.0.0.1',
+        '--allow-private',
+        '--auth-token', authToken,
+      ],
+      { stdio: ['ignore', 'pipe', 'pipe'] }
+    );
+    let stderrBuf = '';
+    proc.stderr.on('data', (d) => { stderrBuf += String(d); });
+
+    const deadline = Date.now() + 5000;
+    let ready = false;
+    while (Date.now() < deadline) {
+      if (proc.exitCode !== null || proc.signalCode !== null) {
+        throw new Error(`d2df-bridge exited early (${proc.exitCode}/${proc.signalCode})\nstderr: ${stderrBuf}`);
+      }
+      const ok = await new Promise((res) => {
+        const sock = net.connect(wsPort, '127.0.0.1');
+        sock.once('connect', () => { sock.destroy(); res(true); });
+        sock.once('error', () => { sock.destroy(); res(false); });
+      });
+      if (ok) { ready = true; break; }
+      await sleep(30);
+    }
+    if (!ready) {
+      await stopChildGracefully(proc);
+      throw new Error(`d2df-bridge failed to listen on 127.0.0.1:${wsPort}\nstderr: ${stderrBuf}`);
+    }
+
     return {
       wsUrl: `ws://127.0.0.1:${wsPort}`,
       impl: 'rust-d2df-bridge',
-      close: () => {
-        if (!proc.killed) {
-          proc.kill('SIGTERM');
-          try { proc.kill('SIGKILL'); } catch { /* ignore */ }
-        }
+      close: async () => {
+        await stopChildGracefully(proc);
       },
     };
+  }
+
+  if (process.env.ALLOW_MOCK_BRIDGE !== '1') {
+    throw new Error(
+      `Compiled d2df-bridge not found at ${BRIDGE_BIN}. Build it via 'make -f Makefile.wasm bridge' or set ALLOW_MOCK_BRIDGE=1 explicitly.`
+    );
   }
 
   // Minimal RFC 6455 WebSocket <-> UDP proxy speaking exact d2df-bridge 10-byte header protocol
@@ -467,7 +540,6 @@ class HeadlessChromeSession {
  * and captures the rendered OpenGL framebuffer directly from Xvfb's memory-mapped XWD file.
  */
 async function captureNativeOpenGLScene({ tmpBase, id, lang, commands, waitPattern, settleMs = 700 }) {
-  const displayNum = 100 + Math.floor(Math.random() * 400);
   const sandboxDir = path.join(tmpBase, `nat-${id.toLowerCase()}`);
   const fbDir = path.join(tmpBase, `fb-${id.toLowerCase()}`);
   fs.mkdirSync(sandboxDir, { recursive: true });
@@ -479,10 +551,7 @@ async function captureNativeOpenGLScene({ tmpBase, id, lang, commands, waitPatte
   const logPath = path.join(sandboxDir, 'native.log');
   fs.writeFileSync(cfgPath, Buffer.from(encodeCp1251(commands.join('\n') + '\n')));
 
-  const xvfb = spawn('Xvfb', [`:${displayNum}`, '-screen', '0', `${WIDTH}x${HEIGHT}x24`, '-fbdir', fbDir, '-nolisten', 'tcp'], {
-    stdio: 'ignore',
-  });
-  await sleep(350);
+  const { proc: xvfb, displayNum } = await startXvfb(fbDir);
 
   let proc = null;
   try {
@@ -735,9 +804,7 @@ async function main() {
 
       const srvLog = path.join(srvDir, 'srv.log');
       const srvProc = spawn(NATIVE_SRV_BIN, ['--rw-dir', srvDir, '--ro-dir', srvDir, '--safe-log', '--log-file', srvLog, '-exec', path.join(srvDir, 'srv.cfg')], { stdio: 'ignore' });
-      const displayNum = 100 + Math.floor(Math.random() * 400);
-      const xvfb = spawn('Xvfb', [`:${displayNum}`, '-screen', '0', `${WIDTH}x${HEIGHT}x24`, '-fbdir', fbDir, '-nolisten', 'tcp'], { stdio: 'ignore' });
-      await sleep(350);
+      const { proc: xvfb, displayNum } = await startXvfb(fbDir);
 
       let natCliProc = null;
       const chrome = new HeadlessChromeSession(chromeBin, chromeDir);
@@ -752,7 +819,7 @@ async function main() {
         };
         await waitFile(srvLog, /Entering the main loop/);
 
-        // Step A: Native OpenGL Client joins live Native Dedicated Server on MAP01 Coop
+        // Запускаем оба клиента ОДНОВРЕМЕННО против одного живого сервера MAP01 Coop.
         const natLog = path.join(natDir, 'natcli.log');
         natCliProc = spawn(
           NATIVE_GL_BIN,
@@ -760,14 +827,9 @@ async function main() {
           { env: { ...process.env, DISPLAY: `:${displayNum}`, LIBGL_ALWAYS_SOFTWARE: '1', SDL_VIDEO_WINDOW_POS: '0,0' }, stdio: 'ignore' }
         );
         await waitFile(natLog, /NET: Connection successful\./);
-        await sleep(800);
-        const nativeMpImg = decodeXwd(fs.readFileSync(path.join(fbDir, 'Xvfb_screen0')));
-        natCliProc.kill('SIGTERM');
-        await sleep(300);
-        try { natCliProc.kill('SIGKILL'); } catch { /* ignore */ }
-        natCliProc = null;
+        await waitFile(srvLog, /NET: Client VisNet \[\d+\]/);
 
-        // Step B: Web WebGL2 Client (real Chromium) joins the EXACT SAME live Native Dedicated Server via bridge
+        // Web WebGL2 клиент (Chromium) подключается к тому же серверу через мост при активном Native-клиенте
         await chrome.launch(`${webServer.baseUrl}/?testHook=1`);
         await chrome.evalExpr(`window.__d2dfTest.start({ lang: "English", width: ${WIDTH}, height: ${HEIGHT} })`, true);
         await chrome.waitForLog('Entering the main loop', 15000);
@@ -775,15 +837,24 @@ async function main() {
           `window.__d2dfTest.connectBridge({ bridgeUrl: ${JSON.stringify(bridge.wsUrl)}, targetHost: "127.0.0.1", targetPort: ${srvPort}, token: "vis-secret" })`,
           true
         );
-        await chrome.evalExpr(`window.__d2dfTest.exec('p1_name "VisNet"')`, false);
+        await chrome.evalExpr(`window.__d2dfTest.exec('p1_name "VisWeb"')`, false);
         await sleep(40);
         await chrome.evalExpr(`window.__d2dfTest.exec("p1_color 0 128 0")`, false);
         await sleep(40);
         await chrome.evalExpr(`window.__d2dfTest.exec("connect ${proxyInfo.virtualIp} ${srvPort}")`, false);
         await chrome.waitForLog('NET: Connection successful\\.', 15000);
-        await sleep(800);
+        await waitFile(srvLog, /NET: Client VisWeb \[\d+\]/);
 
-        const webMpImg = await chrome.captureCanvasImage();
+        // Проверяем живой обмен кроссплей-сообщениями при обоих подключённых клиентах
+        await chrome.evalExpr(`window.__d2dfTest.exec("chat CROSSPLAY_VISUAL_OK")`, false);
+        await waitFile(natLog, /VisWeb: CROSSPLAY_VISUAL_OK/);
+        await sleep(500);
+
+        // Снимаем кадры одновременно, пока оба клиента находятся в одном матче
+        const [nativeMpImg, webMpImg] = await Promise.all([
+          Promise.resolve().then(() => decodeXwd(fs.readFileSync(path.join(fbDir, 'Xvfb_screen0')))),
+          chrome.captureCanvasImage(),
+        ]);
         const cmp = compareImages(nativeMpImg, webMpImg, { pixelTolerance: 16 });
         if (ARTIFACTS_DIR) maybeSaveArtifacts(ARTIFACTS_DIR, 'V8_mp_crossplay_map01', nativeMpImg, webMpImg, cmp.diffImg);
         console.log(
@@ -795,9 +866,11 @@ async function main() {
         try {
           assert.ok(cmp.nativeStats.nonBlackPct >= 80, 'V8 Native MP frame mostly blank');
           assert.ok(cmp.webStats.nonBlackPct >= 80, 'V8 Web MP frame mostly blank');
-          assert.ok(cmp.ssim >= 0.92, `V8 MP visual divergence: SSIM=${cmp.ssim} < 0.92`);
-          assert.ok(cmp.psnr >= 26, `V8 MP visual divergence: PSNR=${cmp.psnr}dB < 26dB`);
-          assert.ok(cmp.matchPct >= 92, `V8 MP visual divergence: Match=${cmp.matchPct}% < 92%`);
+          // При одновременном подключении P1 и P2 их точки появления на MAP01 слегка смещены,
+          // поэтому пороги учитывают естественный сдвиг камеры между игроками.
+          assert.ok(cmp.ssim >= 0.80, `V8 MP visual divergence: SSIM=${cmp.ssim} < 0.80`);
+          assert.ok(cmp.psnr >= 20, `V8 MP visual divergence: PSNR=${cmp.psnr}dB < 20dB`);
+          assert.ok(cmp.matchPct >= 80, `V8 MP visual divergence: Match=${cmp.matchPct}% < 80%`);
         } catch (err) {
           maybeSaveArtifacts(failSaveDir, 'V8_mp_crossplay_map01', nativeMpImg, webMpImg, cmp.diffImg);
           throw err;
@@ -805,13 +878,12 @@ async function main() {
         console.log('PASS [V8_mp_crossplay_map01]');
       } finally {
         await chrome.close();
-        bridge.close();
-        for (const p of [natCliProc, srvProc, xvfb]) {
-          if (p && !p.killed) {
-            p.kill('SIGTERM');
-            try { p.kill('SIGKILL'); } catch { /* ignore */ }
-          }
-        }
+        await bridge.close();
+        await Promise.all([
+          stopChildGracefully(natCliProc),
+          stopChildGracefully(srvProc),
+          stopChildGracefully(xvfb),
+        ]);
       }
     }
 

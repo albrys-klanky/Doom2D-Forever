@@ -51,14 +51,24 @@ export function decodePng(buf) {
   const idatChunks = [];
 
   let off = 8;
+  let sawIhdr = false;
   while (off + 8 <= buf.length) {
     const len = buf.readUInt32BE(off);
+    if (len > buf.length - (off + 12)) {
+      throw new Error('Truncated or overflowing PNG chunk length');
+    }
     const type = buf.subarray(off + 4, off + 8).toString('ascii');
     const dataStart = off + 8;
     const dataEnd = dataStart + len;
-    if (dataEnd + 4 > buf.length) throw new Error(`Truncated PNG chunk ${type}`);
+    const expectedCrc = buf.readUInt32BE(dataEnd);
+    const actualCrc = crc32(buf.subarray(off + 4, dataEnd));
+    if (actualCrc !== expectedCrc) {
+      throw new Error(`PNG chunk CRC32 mismatch in ${type}: expected 0x${expectedCrc.toString(16)}, got 0x${actualCrc.toString(16)}`);
+    }
 
     if (type === 'IHDR') {
+      if (len !== 13) throw new Error(`Invalid PNG IHDR length: ${len} (expected 13)`);
+      sawIhdr = true;
       width = buf.readUInt32BE(dataStart);
       height = buf.readUInt32BE(dataStart + 4);
       bitDepth = buf[dataStart + 8];
@@ -77,7 +87,7 @@ export function decodePng(buf) {
     off = dataEnd + 4;
   }
 
-  if (width <= 0 || height <= 0) throw new Error('Missing PNG IHDR');
+  if (!sawIhdr || width <= 0 || height <= 0) throw new Error('Missing or invalid PNG IHDR');
 
   const channels = colorType === 6 ? 4 : 3;
   const stride = width * channels;
@@ -174,11 +184,17 @@ export function decodeXwd(buf) {
   if (buf.length < 100) throw new Error('Invalid XWD buffer');
 
   const headerSize = buf.readUInt32BE(0);
+  if (headerSize < 100 || headerSize > buf.length) {
+    throw new Error(`Invalid XWD header size: ${headerSize}`);
+  }
   const fileVersion = buf.readUInt32BE(4);
   if (fileVersion !== 7) throw new Error(`Unsupported XWD version: ${fileVersion}`);
 
   const width = buf.readUInt32BE(16);
   const height = buf.readUInt32BE(20);
+  if (width <= 0 || height <= 0) {
+    throw new Error(`Invalid XWD dimensions: ${width}x${height}`);
+  }
   const byteOrder = buf.readUInt32BE(28); // 0 = LSBFirst (BGRA on x86_64), 1 = MSBFirst
   const bpp = buf.readUInt32BE(44);
   const bytesPerLine = buf.readUInt32BE(48);
@@ -187,10 +203,17 @@ export function decodeXwd(buf) {
   const blueMask = buf.readUInt32BE(64);
   const ncolors = buf.readUInt32BE(76);
 
-  const pixelOffset = headerSize + ncolors * 12;
   const bytesPerPixel = bpp / 8;
   if (bytesPerPixel !== 3 && bytesPerPixel !== 4) {
     throw new Error(`Unsupported XWD bits_per_pixel: ${bpp}`);
+  }
+  if (bytesPerLine < width * bytesPerPixel) {
+    throw new Error(`Invalid XWD bytes_per_line: ${bytesPerLine} < ${width * bytesPerPixel}`);
+  }
+  const colorTableBytes = ncolors * 12;
+  const pixelOffset = headerSize + colorTableBytes;
+  if (!Number.isSafeInteger(pixelOffset) || pixelOffset > buf.length || height * bytesPerLine > buf.length - pixelOffset) {
+    throw new Error('Truncated XWD pixel data');
   }
 
   const shiftForMask = (mask) => {
