@@ -14,7 +14,7 @@
 import crypto from 'node:crypto';
 import http from 'node:http';
 
-const PORT = Number(process.env.PORT || 8787);
+const PORT = process.env.PORT !== undefined && process.env.PORT !== '' ? Number(process.env.PORT) : 8787;
 const HOST = process.env.HOST || '0.0.0.0';
 
 const ROOM_CODE_REGEX = /^[A-Z0-9]{4,12}$/;
@@ -386,6 +386,8 @@ const isMain = process.argv[1] && import.meta.url.endsWith(process.argv[1].repla
 if (isMain) {
   const server = createSignalingServer();
   server.listen(PORT, HOST, () => {
-    console.log(`[d2df-signaling] Listening on ws://${HOST}:${PORT}`);
+    const addr = server.address();
+    const actualPort = typeof addr === 'object' && addr ? addr.port : PORT;
+    console.log(`[d2df-signaling] Listening on ws://${HOST}:${actualPort}`);
   });
 }

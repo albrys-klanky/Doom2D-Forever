@@ -68,7 +68,7 @@ const CP1251_EXTRA: Record<number, number> = {
 /**
  * Encodes a JS string into Windows-1251 bytes matching Doom2DF's internal console & VFS encoding.
  */
-function encodeCp1251(str: string): Uint8Array {
+export function encodeCp1251(str: string): Uint8Array {
   const out = new Uint8Array(str.length);
   for (let i = 0; i < str.length; i++) {
     const code = str.charCodeAt(i);
@@ -88,7 +88,7 @@ function sanitizeConsoleToken(raw: string): string {
   return raw.replace(/[\r\n;"']/g, '').trim();
 }
 
-function quoteConsoleArg(raw: string): string {
+export function quoteConsoleArg(raw: string): string {
   const clean = sanitizeConsoleToken(raw);
   return `"${clean}"`;
 }
