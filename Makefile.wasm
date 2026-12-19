@@ -199,7 +199,7 @@ test-bridge:
 test-singleplayer: wasm-web native-headless
 	node tests/equivalence/singleplayer/run-sp-equivalence.mjs
 
-test-multiplayer: wasm-web native-headless
+test-multiplayer: wasm-web native-headless bridge
 	node tests/equivalence/multiplayer/run-mp-equivalence.mjs
 
 test-equivalence: test-upstream test-core test-web test-bridge test-singleplayer test-multiplayer

@@ -35,11 +35,31 @@ fn free_tcp_port() -> u16 {
 }
 
 fn free_udp_port_range() -> (u16, u16) {
-    let sock = std::net::UdpSocket::bind("127.0.0.1:0").expect("bind ephemeral udp");
-    let base = sock.local_addr().unwrap().port();
-    drop(sock);
-    let start = if base > 60000 { 42000 } else { base };
-    (start, start + 15)
+    // Проверяем весь диапазон из 16 последовательных UDP-портов, чтобы избежать коллизий.
+    for _ in 0..30 {
+        let probe = std::net::UdpSocket::bind("127.0.0.1:0").expect("bind ephemeral udp");
+        let start = probe.local_addr().unwrap().port();
+        drop(probe);
+        if start > 60000 {
+            continue;
+        }
+        let mut held = Vec::with_capacity(16);
+        let mut all_free = true;
+        for port in start..=start + 15 {
+            match std::net::UdpSocket::bind(("127.0.0.1", port)) {
+                Ok(s) => held.push(s),
+                Err(_) => {
+                    all_free = false;
+                    break;
+                }
+            }
+        }
+        drop(held);
+        if all_free {
+            return (start, start + 15);
+        }
+    }
+    panic!("could not find a free contiguous 16-port UDP range");
 }
 
 async fn spawn_bridge(extra_args: &[&str]) -> BridgeProcess {
@@ -60,7 +80,8 @@ async fn spawn_bridge(extra_args: &[&str]) -> BridgeProcess {
         &t_end.to_string(),
     ]);
     cmd.args(extra_args);
-    cmd.stdout(Stdio::null()).stderr(Stdio::null());
+    // Сохраняем вывод stderr для диагностики ошибок запуска и ассертов.
+    cmd.stdout(Stdio::null()).stderr(Stdio::inherit());
 
     let child = cmd.spawn().expect("spawn d2df-bridge");
     let ws_url = format!("ws://127.0.0.1:{}", ws_port);

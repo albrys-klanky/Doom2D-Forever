@@ -43,11 +43,9 @@ const ASSETS_DIR = process.env.ASSETS_DIR || path.join(ROOT_DIR, 'web/public/ass
 const SIGNALING_SCRIPT = path.join(ROOT_DIR, 'scripts/signaling-server.mjs');
 const BRIDGE_BIN =
   process.env.BRIDGE_BIN ||
-  (fs.existsSync('/tmp/d2df-bridge-target/debug/d2df-bridge')
-    ? '/tmp/d2df-bridge-target/debug/d2df-bridge'
-    : fs.existsSync(path.join(ROOT_DIR, 'bridge/target/release/d2df-bridge'))
-      ? path.join(ROOT_DIR, 'bridge/target/release/d2df-bridge')
-      : path.join(ROOT_DIR, 'bridge/target/debug/d2df-bridge'));
+  (fs.existsSync(path.join(ROOT_DIR, 'bridge/target/release/d2df-bridge'))
+    ? path.join(ROOT_DIR, 'bridge/target/release/d2df-bridge')
+    : path.join(ROOT_DIR, 'bridge/target/debug/d2df-bridge'));
 
 function copyAssetsIntoSandbox(sandboxDir) {
   for (const sub of ['data', 'wads', 'maps']) {
@@ -66,6 +64,50 @@ function getFreeTcpPort() {
       srv.close(() => resolve(port));
     });
     srv.on('error', reject);
+  });
+}
+
+async function getFreeUdpPortRange(count = 20) {
+  for (let attempt = 0; attempt < 30; attempt++) {
+    const start = await getFreeUdpPort();
+    if (start + count > 65000) continue;
+    const sockets = [];
+    let allFree = true;
+    try {
+      for (let port = start; port <= start + count; port++) {
+        const sock = dgram.createSocket('udp4');
+        sockets.push(sock);
+        await new Promise((resolve, reject) => {
+          sock.once('error', reject);
+          sock.bind(port, '127.0.0.1', () => {
+            sock.removeListener('error', reject);
+            resolve();
+          });
+        });
+      }
+    } catch {
+      allFree = false;
+    } finally {
+      await Promise.all(sockets.map((sock) => new Promise((res) => {
+        try { sock.close(() => res()); } catch { res(); }
+      })));
+    }
+    if (allFree) return start;
+  }
+  throw new Error(`Could not find free UDP port range of length ${count + 1}`);
+}
+
+async function stopChildGracefully(proc, timeoutMs = 2000) {
+  if (!proc || proc.exitCode !== null || proc.signalCode !== null) return;
+  await new Promise((resolve) => {
+    const killTimer = setTimeout(() => {
+      try { proc.kill('SIGKILL'); } catch { /* ignore */ }
+    }, timeoutMs);
+    proc.once('exit', () => {
+      clearTimeout(killTimer);
+      resolve();
+    });
+    try { proc.kill('SIGTERM'); } catch { clearTimeout(killTimer); resolve(); }
   });
 }
 
@@ -231,7 +273,7 @@ class NativeDoom2DFProcess {
  */
 async function startBridge(extraArgs = []) {
   const wsPort = await getFreeTcpPort();
-  const tunnelBase = 26000 + Math.floor(Math.random() * 10000);
+  const tunnelBase = await getFreeUdpPortRange(20);
   const args = [
     '--ws-listen', `127.0.0.1:${wsPort}`,
     '--tunnel-bind-ip', '127.0.0.1',
@@ -241,25 +283,34 @@ async function startBridge(extraArgs = []) {
     ...extraArgs,
   ];
   const proc = spawn(BRIDGE_BIN, args, { stdio: ['ignore', 'pipe', 'pipe'] });
+  let stderrBuf = '';
+  proc.stderr.on('data', (d) => { stderrBuf += String(d); });
   const wsUrl = `ws://127.0.0.1:${wsPort}`;
 
-  // Wait until TCP port accepts connections
+  // Ожидаем готовности TCP-порта, аварийно прерывая при раннем завершении процесса.
   const deadline = Date.now() + 5000;
+  let ready = false;
   while (Date.now() < deadline) {
+    if (proc.exitCode !== null || proc.signalCode !== null) {
+      throw new Error(`d2df-bridge exited early (${proc.exitCode}/${proc.signalCode})\nstderr: ${stderrBuf}`);
+    }
     const ok = await new Promise((res) => {
       const sock = net.connect(wsPort, '127.0.0.1');
       sock.once('connect', () => { sock.destroy(); res(true); });
-      sock.once('error', () => res(false));
+      sock.once('error', () => { sock.destroy(); res(false); });
     });
-    if (ok) break;
+    if (ok) { ready = true; break; }
     await new Promise((r) => setTimeout(r, 30));
+  }
+  if (!ready) {
+    await stopChildGracefully(proc);
+    throw new Error(`d2df-bridge failed to listen on ${wsUrl} within 5000ms\nstderr: ${stderrBuf}`);
   }
 
   return {
     wsUrl,
     stop: async () => {
-      proc.kill('SIGTERM');
-      await new Promise((r) => setTimeout(r, 100));
+      await stopChildGracefully(proc);
     },
   };
 }
@@ -747,8 +798,7 @@ async function main() {
         console.log('PASS [M4]: 3-player Browser P2P room (signaling + 3x WASM libenet 1.3.18) verified (join, 3-way Cyrillic chat, disconnect & reconnect)');
       } finally {
         for (const ws of wsList) { try { ws.close(); } catch { /* ignore */ } }
-        sigProc.kill('SIGTERM');
-        await Promise.all([cliA.stop(true), cliB.stop(true), host.stop(true)]);
+        await Promise.all([stopChildGracefully(sigProc), cliA.stop(true), cliB.stop(true), host.stop(true)]);
       }
     }
 
@@ -795,14 +845,15 @@ async function main() {
         await srv.waitForLog(/NET: Client WasmFaultCli \[\d+\]/, 15000);
         await wasmCli.waitForLog(/Done loading map\./, 15000);
 
-        // Send 5 sequential reliable chat messages under 10% loss + 5% dup + 10% reorder
-        for (let i = 1; i <= 5; i++) {
+        // Отправляем 8 последовательных надёжных сообщений при 10% потерь, 5% дублей и 10% перестановки
+        const msgCount = 8;
+        for (let i = 1; i <= msgCount; i++) {
           wasmCli.queueCommand(`chat FAULT_SEQ_${i}`);
           await new Promise((r) => setTimeout(r, 80));
         }
 
         const positions = [];
-        for (let i = 1; i <= 5; i++) {
+        for (let i = 1; i <= msgCount; i++) {
           await srv.waitForLog(new RegExp(`WasmFaultCli: FAULT_SEQ_${i}`), 15000);
           const idx = srv.logs.findIndex((l) => l.includes(`WasmFaultCli: FAULT_SEQ_${i}`));
           positions.push(idx);
@@ -812,6 +863,8 @@ async function main() {
           assert.ok(positions[i] > positions[i - 1], `Out-of-order reliable delivery: ${JSON.stringify(positions)}`);
         }
         assert.ok(faultProxy.stats.dropped > 0, `Expected fault proxy to drop >=1 packet, stats=${JSON.stringify(faultProxy.stats)}`);
+        assert.ok(faultProxy.stats.duplicated > 0, `Expected fault proxy to duplicate >=1 packet, stats=${JSON.stringify(faultProxy.stats)}`);
+        assert.ok(faultProxy.stats.reordered > 0, `Expected fault proxy to reorder >=1 packet, stats=${JSON.stringify(faultProxy.stats)}`);
 
         assertNoFatalCrash('M5-NativeSrv', srv.getText());
         assertNoFatalCrash('M5-WasmCli', wasmCli.logs.join('\n'));
