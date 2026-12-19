@@ -26,9 +26,12 @@ D2DF_WASM_UNITS := \
   -Fisrc/shared -Fisrc/nogl -Fisrc/game -Fisrc/engine \
   -Fisrc/lib/vampimg -Fisrc/lib/vampimg/JpegLib -Fisrc/lib/vampimg/ZLib
 
-.PHONY: all toolchain submodules enet-src poc wasm-headless wasm-headless-asyncify wasm-web assets web-build native-headless test clean
+.PHONY: all toolchain submodules enet-src poc wasm-headless wasm-headless-asyncify wasm-web assets web-build bridge native-headless test clean
 
 all: submodules poc wasm-headless wasm-web native-headless
+
+bridge:
+	cd bridge && cargo build --release --features webtransport --locked
 
 toolchain:
 	bash scripts/setup-wasm-toolchain.sh
