@@ -4,6 +4,9 @@ import { VitePWA } from 'vite-plugin-pwa';
 
 export default defineConfig({
   base: './',
+  define: {
+    __D2DF_ENABLE_TEST_HOOK__: JSON.stringify(process.env.VITE_ENABLE_TEST_HOOK === '1'),
+  },
   plugins: [
     tailwindcss(),
     VitePWA({
