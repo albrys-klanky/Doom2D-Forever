@@ -1,0 +1,92 @@
+name: Doom 2D Forever Web CI
+
+on:
+  push:
+    branches: [web-master]
+  pull_request:
+    branches: [web-master]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: wasm-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  bridge-rust:
+    name: Rust Bridge (Unit + Integration Tests + Release)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install stable Rust toolchain
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+      - name: Run unit & multiplayer bridge integration tests
+        run: cargo test --features webtransport --locked --manifest-path bridge/Cargo.toml
+      - name: Build release binary
+        run: cargo build --release --features webtransport --locked --manifest-path bridge/Cargo.toml
+      - name: Upload d2df-bridge artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: d2df-bridge-linux-x86_64
+          path: bridge/target/release/d2df-bridge
+
+  web-frontend:
+    name: Web PWA Frontend (Vitest + TypeScript + Vite + Audit)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Setup Node.js 22
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Install web dependencies
+        run: npm --prefix web ci
+      - name: Run Vitest runtime, driver & network tests
+        run: npm --prefix web test
+      - name: Typecheck test suite (tsconfig.test.json)
+        run: npm --prefix web run typecheck:tests
+      - name: Typecheck & build production PWA bundle
+        env:
+          NODE_ENV: production
+          VITE_ENABLE_TEST_HOOK: "0"
+        run: npm --prefix web run build
+      - name: Verify production bundle excludes test hook & has PWA assets
+        run: |
+          if grep -rq "__d2dfTest" web/dist/assets/; then
+            echo "Ошибка: __d2dfTest попал в продакшн-сборку!" >&2
+            exit 1
+          fi
+          test -f web/dist/manifest.webmanifest
+          test -f web/dist/sw.js
+          test -f web/dist/pwa-192x192.png
+          test -f web/dist/pwa-512x512.png
+          test -f web/dist/pwa-maskable-512x512.png
+          test -f web/dist/apple-touch-icon.png
+      - name: Audit runtime dependencies
+        run: npm --prefix web audit --omit=dev
+
+  native-regression:
+    name: Native Linux x86_64 Regression & Upstream IdPool Test
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install Free Pascal & libenet
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends \
+            fp-compiler fp-units-rtl fp-units-base fp-units-fcl fp-utils libenet-dev
+      - name: Build native headless binary
+        run: make -f Makefile.wasm native-headless
+      - name: Run compiling upstream shared test (test_idpool)
+        run: |
+          mkdir -p build/tests/upstream-native
+          fpc -O2 -dHEADLESS -dUSE_SYSSTUB -dUSE_GLSTUB -dUSE_SOUNDSTUB \
+            -Fusrc/shared -Fisrc/shared -FUbuild/tests/upstream-native \
+            -obuild/tests/upstream-native/test_idpool src/shared/tests/test_idpool.dpr
+          ./build/tests/upstream-native/test_idpool

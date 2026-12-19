@@ -1,0 +1,40 @@
+version: 2
+updates:
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    target-branch: "web-master"
+    schedule:
+      interval: "weekly"
+    groups:
+      github-actions:
+        patterns:
+          - "*"
+    labels:
+      - "ci"
+      - "dependencies"
+
+  - package-ecosystem: "npm"
+    directory: "/web"
+    target-branch: "web-master"
+    schedule:
+      interval: "weekly"
+    groups:
+      web-dependencies:
+        patterns:
+          - "*"
+    labels:
+      - "web"
+      - "dependencies"
+
+  - package-ecosystem: "cargo"
+    directory: "/bridge"
+    target-branch: "web-master"
+    schedule:
+      interval: "weekly"
+    groups:
+      bridge-dependencies:
+        patterns:
+          - "*"
+    labels:
+      - "bridge"
+      - "dependencies"
