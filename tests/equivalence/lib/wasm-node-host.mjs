@@ -404,22 +404,27 @@ class NodeWasiFs {
           const name = names[i];
           const nameBytes = enc.encode(name);
           const recLen = 24 + nameBytes.length;
-          if (used + 24 > bufLen) break;
+          // Не записываем усечённую запись: при нехватке места возвращаем bufLen,
+          // чтобы вызывающий код продолжил чтение с обновлённым cookie.
+          if (used + recLen > bufLen) {
+            mem.fill(0, bufPtr + used, bufPtr + bufLen);
+            used = bufLen;
+            break;
+          }
           let isDir = false;
           try { isDir = fs.statSync(path.join(entry.abs, name)).isDirectory(); } catch { /* ignore */ }
           view.setBigUint64(bufPtr + used + 0, BigInt(i + 1), true);
           view.setBigUint64(bufPtr + used + 8, BigInt(i + 100), true);
           view.setUint32(bufPtr + used + 16, nameBytes.length, true);
           view.setUint8(bufPtr + used + 20, isDir ? FILETYPE_DIRECTORY : FILETYPE_REGULAR_FILE);
-          const copyN = Math.min(nameBytes.length, bufLen - (used + 24));
-          mem.set(nameBytes.subarray(0, copyN), bufPtr + used + 24);
-          used += 24 + copyN;
-          if (copyN < nameBytes.length || used >= bufLen) break;
+          mem.set(nameBytes, bufPtr + used + 24);
+          used += recLen;
+          if (used >= bufLen) break;
         }
         view.setUint32(bufUsedPtr, used, true);
         return ERRNO_SUCCESS;
       },
-      path_open: (dirfd, _dirflags, pathPtr, pathLen, oflags, _rBase, _rInh, _fdflags, openedFdPtr) => {
+      path_open: (dirfd, _dirflags, pathPtr, pathLen, oflags, rBase, _rInh, _fdflags, openedFdPtr) => {
         const dirEntry = this.fds.get(dirfd);
         if (!dirEntry || dirEntry.type !== 'dir') return ERRNO_BADF;
         const relPath = dec.decode(u8().subarray(pathPtr, pathPtr + pathLen));
@@ -434,6 +439,7 @@ class NodeWasiFs {
         if (fs.existsSync(resolved.abs)) {
           const st = fs.statSync(resolved.abs);
           if (st.isDirectory()) {
+            if (wantCreat && wantExcl) return ERRNO_EXIST;
             const fd = this.nextFd++;
             this.fds.set(fd, { type: 'dir', rel: resolved.rel, abs: resolved.abs });
             dv().setUint32(openedFdPtr, fd, true);
@@ -446,20 +452,16 @@ class NodeWasiFs {
           fs.mkdirSync(path.dirname(resolved.abs), { recursive: true });
         }
 
+        // Вычисляем POSIX-флаги строго по запрошенным правам WASI (fd_read=1<<1, fd_write=1<<6).
+        const rights = BigInt(rBase);
+        const wantRead = (rights & (1n << 1n)) !== 0n;
+        const wantWrite = (rights & (1n << 6n)) !== 0n || wantCreat || wantTrunc;
         let flags = fs.constants.O_RDONLY;
-        if (wantCreat || wantTrunc) {
-          flags = fs.constants.O_RDWR | (wantCreat ? fs.constants.O_CREAT : 0) | (wantTrunc ? fs.constants.O_TRUNC : 0);
-        } else {
-          try {
-            const testFd = fs.openSync(resolved.abs, fs.constants.O_RDWR);
-            const fd = this.nextFd++;
-            this.fds.set(fd, { type: 'file', rel: resolved.rel, abs: resolved.abs, hostFd: testFd, pos: 0 });
-            dv().setUint32(openedFdPtr, fd, true);
-            return ERRNO_SUCCESS;
-          } catch {
-            flags = fs.constants.O_RDONLY;
-          }
-        }
+        if (wantRead && wantWrite) flags = fs.constants.O_RDWR;
+        else if (wantWrite) flags = fs.constants.O_WRONLY;
+        if (wantCreat) flags |= fs.constants.O_CREAT;
+        if (wantExcl && wantCreat) flags |= fs.constants.O_EXCL;
+        if (wantTrunc) flags |= fs.constants.O_TRUNC;
         try {
           const hostFd = fs.openSync(resolved.abs, flags, 0o666);
           const fd = this.nextFd++;
@@ -559,12 +561,13 @@ export class WasmDoom2DFInstance {
   }
 
   deliverUdp(srcIp, srcPort, dstPort, data) {
+    if (!dstPort || dstPort <= 0 || dstPort > 65535) return false;
     const srcBe = ipv4ToBe(srcIp);
     if (srcBe === null) return false;
     const payload = data instanceof Uint8Array ? new Uint8Array(data) : new Uint8Array(data);
     let delivered = false;
     for (const sock of this.sockets.values()) {
-      if (sock.port === dstPort || dstPort === 0) {
+      if (sock.port === dstPort) {
         if (sock.rxQueue.length >= 256) sock.rxQueue.shift();
         sock.rxQueue.push({ srcBe, srcPort, data: payload });
         delivered = true;
@@ -585,6 +588,12 @@ export class WasmDoom2DFInstance {
     for (const line of this.logs) {
       if (re.test(line)) return Promise.resolve(line);
     }
+    if (this.error) {
+      return Promise.reject(new Error(`[${this.name}] WASM instance failed before matching ${re}: ${this.error}`));
+    }
+    if (this.exitCode !== null) {
+      return Promise.reject(new Error(`[${this.name}] WASM exited (${this.exitCode}) before matching ${re}\nLast logs:\n${this.logs.slice(-25).join('\n')}`));
+    }
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         const idx = this.logWaiters.indexOf(waiter);
@@ -597,9 +606,20 @@ export class WasmDoom2DFInstance {
           clearTimeout(timer);
           resolve(line);
         },
+        reject: (err) => {
+          clearTimeout(timer);
+          reject(err);
+        },
       };
       this.logWaiters.push(waiter);
     });
+  }
+
+  _rejectWaiters(reason) {
+    while (this.logWaiters.length > 0) {
+      const w = this.logWaiters.pop();
+      w.reject(reason);
+    }
   }
 
   _recordLog(stream, line) {
@@ -646,7 +666,7 @@ export class WasmDoom2DFInstance {
       return new TextDecoder().decode(mem.subarray(ptr, end));
     };
 
-    let nextSndId = 1;
+    // Соответствует сигнатуре web/src/engine/webaudio.ts: возвращает 1 при успехе, 0 при ошибке.
     const d2dfWebImports = {
       // System & Asyncify
       sys_init: () => {},
@@ -705,7 +725,7 @@ export class WasmDoom2DFInstance {
       snd_init: () => 1,
       snd_release: () => {},
       snd_update: () => {},
-      snd_load_mem: () => nextSndId++,
+      snd_load_mem: (_id, ptr, len) => (ptr > 0 && len > 0 ? 1 : 0),
       snd_delete: () => {},
       snd_play: () => 1,
       snd_stop: () => {},
@@ -844,6 +864,11 @@ export class WasmDoom2DFInstance {
       } finally {
         this.wasi.flushRemaining();
         this.wasi.closeAll();
+        if (this.error) {
+          this._rejectWaiters(new Error(`[${this.name}] WASM instance failed: ${this.error}`));
+        } else if (this.exitCode !== null) {
+          this._rejectWaiters(new Error(`[${this.name}] WASM exited (${this.exitCode}) while waiting for log\nLast logs:\n${this.logs.slice(-25).join('\n')}`));
+        }
       }
     })();
 

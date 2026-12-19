@@ -7,7 +7,7 @@
  * Scenarios:
  *  SP1: Boot, official DF-Assets loading & protocol version (188) parity
  *  SP2: Map geometry, collision grid, proxy counts, triggers, sky & Cyrillic music
- *       equivalence for BOTH `doom2d.pk3:\MAP01` AND `doom2d.pk3:\MAP02`
+ *       equivalence for `doom2d.pk3:\MAP01`, `MAP02`, and `MAP05`
  *  SP3: Gameplay commands parity (`god`, `give all`, `noclip`, `addbot`, `bot_removeall`,
  *       `suicide`, CP1251 Cyrillic `echo` & `sv_name`)
  *  SP4: Config file persistence (`dfserver.cfg` on headless Native, `dfconfig.cfg` on Web WASM)
@@ -163,7 +163,29 @@ async function main() {
     }
     console.log('PASS [SP1]: Boot, DF-Assets loading & proto 188 parity verified');
 
-    // SP2: Exact byte-for-byte map geometry, physics grid, proxy, trigger & sky/music parity across MAP01 & MAP02!
+    // Сохраняем копию конфигов после основного прогона SP1/SP3 (до перезаписи в MAP02/MAP05)
+    const parseConfig = (text) => {
+      const map = new Map();
+      for (const rawLine of text.split(/\r?\n/)) {
+        const line = rawLine.trim();
+        if (!line || line.startsWith('//')) continue;
+        const m = line.match(/^([a-zA-Z0-9_]+)\s+(.+)$/);
+        if (m) map.set(m[1], m[2].trim());
+      }
+      return map;
+    };
+    const natCfgPath = fs.existsSync(path.join(nativeDir, 'dfconfig.cfg'))
+      ? path.join(nativeDir, 'dfconfig.cfg')
+      : path.join(nativeDir, 'dfserver.cfg');
+    const wasmCfgPath = fs.existsSync(path.join(wasmDir, 'dfconfig.cfg'))
+      ? path.join(wasmDir, 'dfconfig.cfg')
+      : path.join(wasmDir, 'dfserver.cfg');
+    assert.ok(fs.existsSync(natCfgPath), `Native did not write config file in ${nativeDir}`);
+    assert.ok(fs.existsSync(wasmCfgPath), `WASM did not write config file in ${wasmDir}`);
+    const natCfgText = decodeCp1251(fs.readFileSync(natCfgPath));
+    const wasmCfgText = decodeCp1251(fs.readFileSync(wasmCfgPath));
+
+    // SP2: Exact byte-for-byte map geometry, physics grid, proxy, trigger & sky/music parity across MAP01, MAP02 & MAP05!
     const natMetrics = extractDeterministicMapMetrics(natRes.lines);
     const wasmMetrics = extractDeterministicMapMetrics(wasmRes.lines);
     assert.ok(natMetrics.length >= 8, `Expected >=8 map metric lines on MAP01, got ${natMetrics.length}`);
@@ -199,19 +221,19 @@ async function main() {
     }
     console.log('PASS [SP3]: Cheats, bots, suicide & CP1251 Cyrillic console commands match identically');
 
-    // SP4: Config file persistence
-    const natCfgPath = fs.existsSync(path.join(nativeDir, 'dfconfig.cfg'))
-      ? path.join(nativeDir, 'dfconfig.cfg')
-      : path.join(nativeDir, 'dfserver.cfg');
-    const wasmCfgPath = fs.existsSync(path.join(wasmDir, 'dfconfig.cfg'))
-      ? path.join(wasmDir, 'dfconfig.cfg')
-      : path.join(wasmDir, 'dfserver.cfg');
-    assert.ok(fs.existsSync(natCfgPath), `Native did not write config file in ${nativeDir}`);
-    assert.ok(fs.existsSync(wasmCfgPath), `WASM did not write config file in ${wasmDir}`);
-    const natCfgText = decodeCp1251(fs.readFileSync(natCfgPath));
-    const wasmCfgText = decodeCp1251(fs.readFileSync(wasmCfgPath));
+    // SP4: Config file persistence & key settings parity (CP1251)
     assert.ok(natCfgText.length > 100 && wasmCfgText.length > 100, 'Persisted config unexpectedly empty');
-    console.log(`PASS [SP4]: Config persistence verified (Native=${path.basename(natCfgPath)} ${natCfgText.length}B, WASM=${path.basename(wasmCfgPath)} ${wasmCfgText.length}B)`);
+    const natCfg = parseConfig(natCfgText);
+    const wasmCfg = parseConfig(wasmCfgText);
+    for (const key of ['sv_name', 'sv_public', 'g_gamemode', 'p1_name']) {
+      assert.ok(natCfg.has(key), `Native config missing key: ${key}`);
+      assert.ok(wasmCfg.has(key), `WASM config missing key: ${key}`);
+      assert.equal(wasmCfg.get(key), natCfg.get(key), `Config key mismatch for ${key}`);
+    }
+    assert.equal(wasmCfg.get('sv_public'), '0', 'Expected sv_public 0 in persisted config');
+    assert.equal(wasmCfg.get('g_gamemode'), 'COOP', 'Expected g_gamemode COOP in persisted config');
+    assert.match(wasmCfg.get('sv_name') || '', /Тестовый сервер D2DF/, 'Expected CP1251 sv_name in persisted config');
+    console.log(`PASS [SP4]: Config persistence & settings parity verified (Native=${path.basename(natCfgPath)} ${natCfgText.length}B, WASM=${path.basename(wasmCfgPath)} ${wasmCfgText.length}B)`);
 
     // SP5: Live Web sys_poll_cmd injection (UTF-8 -> CP1251)
     const wasmLiveDir = path.join(tmpBase, 'wasm-live');

@@ -65,6 +65,12 @@ if [ -d "${ASSETS_DIR}/wads" ]; then
   ASSETS_ARGS=("--assets-dir" "${ASSETS_DIR}")
   REL_ASSETS="${ASSETS_DIR#${ROOT_DIR}/}"
   WASM_ASSETS_ARGS=("--assets-dir" "/${REL_ASSETS}")
+else
+  if [ "${REQUIRE_ASSETS:-0}" = "1" ]; then
+    echo "ERROR: Required DF-Assets directory missing: ${ASSETS_DIR}/wads" >&2
+    exit 1
+  fi
+  echo "WARNING: DF-Assets not found at ${ASSETS_DIR}/wads — skipping WAD/PK3 inspection check." >&2
 fi
 
 # Pass 1: Native writes native_save.bin; WASM writes wasm_save.bin and verifies native_save.bin
@@ -93,7 +99,7 @@ if [ ! -f "${ENET_SRC_DIR}/protocol.c" ]; then
   make -C "${ROOT_DIR}" -f Makefile.wasm enet-src
 fi
 
-gcc -O2 -Wall -Wextra "${ROOT_DIR}/tests/equivalence/c/test_enet_abi.c" -lenet \
+gcc -O2 -Wall -Wextra -Werror "${ROOT_DIR}/tests/equivalence/c/test_enet_abi.c" -lenet \
   -o "${OUT_DIR}/native/test_enet_abi"
 
 for f in callbacks.c compress.c host.c list.c packet.c peer.c protocol.c; do
@@ -102,20 +108,12 @@ for f in callbacks.c compress.c host.c list.c packet.c peer.c protocol.c; do
     -o "${OUT_DIR}/enet-wasm/${f%.c}.o"
 done
 
-# Strip wasm import attributes on mock functions by redefining __attribute__ only when building standalone test
+# Compile enet_web.c directly with -DD2DF_ENET_STANDALONE_TEST for local C linkage in Wasmtime
 "${CLANG}" --target=wasm32-wasip1 --sysroot="${WASI_SYSROOT}" -O2 \
-  -I"${ENET_SRC_DIR}/include" \
-  -c "${ROOT_DIR}/src/web/enet_web.c" \
-  -o "${OUT_DIR}/enet-wasm/enet_web_raw.o"
-
-# Compile enet_web.c with local C linkage for standalone Wasmtime execution (same source file!)
-sed -E 's/__attribute__\(\(import_module\("d2df_web"\), import_name\("[^"]+"\)\)\)//g' \
-  "${ROOT_DIR}/src/web/enet_web.c" > "${OUT_DIR}/enet-wasm/enet_web_standalone.c"
-
-"${CLANG}" --target=wasm32-wasip1 --sysroot="${WASI_SYSROOT}" -O2 \
+  -DD2DF_ENET_STANDALONE_TEST \
   -I"${ENET_SRC_DIR}/include" \
   "${ROOT_DIR}/tests/equivalence/c/test_enet_abi.c" \
-  "${OUT_DIR}/enet-wasm/enet_web_standalone.c" \
+  "${ROOT_DIR}/src/web/enet_web.c" \
   "${OUT_DIR}/enet-wasm/callbacks.o" \
   "${OUT_DIR}/enet-wasm/compress.o" \
   "${OUT_DIR}/enet-wasm/host.o" \
