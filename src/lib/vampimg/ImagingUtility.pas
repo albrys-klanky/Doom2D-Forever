@@ -353,6 +353,8 @@ implementation
 uses
 {$IF Defined(MSWINDOWS)}
   Windows;
+{$ELSEIF Defined(CPUWASM32)}
+  Dos;
 {$ELSEIF Defined(FPC)}
   Dos, BaseUnix, Unix;
 {$ELSEIF Defined(DELPHI)}
@@ -412,6 +414,11 @@ var
 begin
   Posix.SysTime.GetTimeOfDay(Time, nil);
   Result := Int64(Time.tv_sec) * 1000000 + Time.tv_usec;
+end;
+{$ELSEIF Defined(CPUWASM32)}
+function GetTimeMicroseconds: Int64;
+begin
+  Result := Int64(GetTickCount64()) * 1000;
 end;
 {$ELSEIF Defined(FPC)}
 function GetTimeMicroseconds: Int64;

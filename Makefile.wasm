@@ -1,0 +1,132 @@
+# Stage 0 Build & Verification Makefile for Doom 2D Forever (wasm32-wasip1 + Linux x86_64)
+
+TOOLCHAIN_DIR ?= /opt/wasm-toolchain
+WASI_SDK      := $(TOOLCHAIN_DIR)/wasi-sdk
+WASI_SYSROOT  := $(WASI_SDK)/share/wasi-sysroot
+BINARYEN_BIN  := $(TOOLCHAIN_DIR)/binaryen/bin
+WASMTIME      := $(TOOLCHAIN_DIR)/wasmtime/wasmtime
+FPC_WASM_DIR  := $(TOOLCHAIN_DIR)/fpc-wasm/lib/fpc/3.3.1
+PPCWASM       := $(FPC_WASM_DIR)/ppcrosswasm32
+FPC_UNITS     := $(FPC_WASM_DIR)/units/wasm32-wasip1
+CLANG         := $(WASI_SDK)/bin/clang
+CLANG_RT_LIB  := $(shell $(CLANG) --target=wasm32-wasip1 --sysroot=$(WASI_SYSROOT) -print-libgcc-file-name)
+LLVM_AR       := $(WASI_SDK)/bin/llvm-ar
+WASM_OPT      := $(BINARYEN_BIN)/wasm-opt
+WASM_METADCE  := $(BINARYEN_BIN)/wasm-metadce
+
+export PATH := $(WASI_SDK)/bin:$(BINARYEN_BIN):$(TOOLCHAIN_DIR)/wasmtime:$(PATH)
+
+WASM_COMMON_FLAGS := -n -Twasip1 -Awasm -CTbfexceptions -CTsaturatingfloattoint -Xe \
+  -Fu$(FPC_UNITS)/* -Fu$(FPC_UNITS)/rtl \
+  -k--no-stack-first
+
+D2DF_WASM_UNITS := \
+  -Fusrc/web -Fusrc/game -Fusrc/engine -Fusrc/shared -Fusrc/sfs -Fusrc/nogl -Fusrc/lib/enet \
+  -Fusrc/lib/vampimg -Fusrc/lib/vampimg/JpegLib -Fusrc/lib/vampimg/ZLib \
+  -Fisrc/shared -Fisrc/nogl -Fisrc/game -Fisrc/engine \
+  -Fisrc/lib/vampimg -Fisrc/lib/vampimg/JpegLib -Fisrc/lib/vampimg/ZLib
+
+.PHONY: all toolchain submodules poc wasm-headless wasm-headless-asyncify native-headless test clean
+
+all: submodules poc wasm-headless native-headless
+
+toolchain:
+	bash scripts/setup-wasm-toolchain.sh
+
+ENET_PASCAL_COMMIT ?= 87173dcfe9955f16ae6d2022d3d6aab887720040
+
+submodules:
+	@if [ ! -f src/lib/enet/ENet-Pascal/enet.pp ]; then \
+	  if [ -d .git ] && git submodule status src/lib/enet/ENet-Pascal >/dev/null 2>&1; then \
+	    echo "Initializing ENet-Pascal git submodule..."; \
+	    git submodule update --init src/lib/enet/ENet-Pascal; \
+	  else \
+	    echo "Fetching pinned ENet-Pascal ($(ENET_PASCAL_COMMIT))..."; \
+	    mkdir -p src/lib/enet/ENet-Pascal && \
+	    git -C src/lib/enet/ENet-Pascal init -q && \
+	    git -C src/lib/enet/ENet-Pascal remote add origin https://github.com/cher-nov/ENet-Pascal.git && \
+	    git -C src/lib/enet/ENet-Pascal fetch --depth 1 origin $(ENET_PASCAL_COMMIT) && \
+	    git -C src/lib/enet/ENet-Pascal checkout -q FETCH_HEAD; \
+	  fi; \
+	fi
+
+# ------------------------------------------------------------------------------
+# Stage 0 PoC: Pascal exceptions + wasi-sdk static C .a + shared heap + Asyncify
+# ------------------------------------------------------------------------------
+poc:
+	@mkdir -p build/poc
+	$(CLANG) --target=wasm32-wasip1 --sysroot=$(WASI_SYSROOT) -O2 \
+	  -c tests/wasm-poc/poc_clib.c -o build/poc/poc_clib.o
+	$(LLVM_AR) rcs build/poc/libpoc_clib.a build/poc/poc_clib.o
+	$(PPCWASM) $(WASM_COMMON_FLAGS) \
+	  -Fusrc/web \
+	  -k-Lbuild/poc -k-lpoc_clib -k-L$(WASI_SYSROOT)/lib/wasm32-wasip1 -k-lc -k$(CLANG_RT_LIB) \
+	  -FUbuild/poc -obuild/poc/poc_wasm.wasm \
+	  tests/wasm-poc/poc_wasm.pas
+	wasm-validate build/poc/poc_wasm.wasm
+	$(WASMTIME) build/poc/poc_wasm.wasm
+	$(WASM_METADCE) -f tests/wasm-poc/metadce.json build/poc/poc_wasm.wasm -o build/poc/poc_wasm_nojpsi.wasm
+	$(WASM_OPT) --asyncify -O2 build/poc/poc_wasm_nojpsi.wasm -o build/poc/poc_wasm_asyncify.wasm
+	wasm-validate build/poc/poc_wasm_asyncify.wasm
+	$(WASMTIME) build/poc/poc_wasm_asyncify.wasm
+
+# ------------------------------------------------------------------------------
+# Stage 0 Headless Stub Smoke Test: Doom2DF.wasm (wasm32-wasip1)
+# ------------------------------------------------------------------------------
+wasm-headless: submodules
+	@mkdir -p build/wasm-headless
+	$(CLANG) --target=wasm32-wasip1 --sysroot=$(WASI_SYSROOT) -O2 \
+	  -c src/web/enet_stub.c -o build/wasm-headless/enet_stub.o
+	$(CLANG) --target=wasm32-wasip1 --sysroot=$(WASI_SYSROOT) -O2 \
+	  -c src/web/wasm_compat.c -o build/wasm-headless/wasm_compat.o
+	$(LLVM_AR) rcs build/wasm-headless/libwasm_compat.a \
+	  build/wasm-headless/enet_stub.o build/wasm-headless/wasm_compat.o
+	$(PPCWASM) $(WASM_COMMON_FLAGS) \
+	  -dHEADLESS -dUSE_SYSSTUB -dUSE_GLSTUB -dUSE_SOUNDSTUB -dWASM \
+	  $(D2DF_WASM_UNITS) \
+	  -k-Lbuild/wasm-headless -k-lwasm_compat -k-L$(WASI_SYSROOT)/lib/wasm32-wasip1 -k-lc -k$(CLANG_RT_LIB) \
+	  -FUbuild/wasm-headless -obuild/wasm-headless/Doom2DF.wasm \
+	  src/game/Doom2DF.lpr
+	wasm-validate build/wasm-headless/Doom2DF.wasm
+
+wasm-headless-asyncify: wasm-headless
+	$(WASM_METADCE) -f tests/wasm-poc/metadce.json build/wasm-headless/Doom2DF.wasm -o build/wasm-headless/Doom2DF_nojpsi.wasm
+	$(WASM_OPT) --asyncify -O2 build/wasm-headless/Doom2DF_nojpsi.wasm -o build/wasm-headless/Doom2DF_asyncify.wasm
+	wasm-validate build/wasm-headless/Doom2DF_asyncify.wasm
+
+# ------------------------------------------------------------------------------
+# Native Linux x86_64 regression check (headless stub)
+# ------------------------------------------------------------------------------
+native-headless: submodules
+	@mkdir -p build/native-headless
+	fpc -O2 -dHEADLESS -dUSE_SYSSTUB -dUSE_GLSTUB -dUSE_SOUNDSTUB \
+	  -Fusrc/game -Fusrc/engine -Fusrc/shared -Fusrc/sfs -Fusrc/nogl -Fusrc/lib/enet \
+	  -Fusrc/lib/vampimg -Fusrc/lib/vampimg/JpegLib -Fusrc/lib/vampimg/ZLib \
+	  -Fisrc/shared -Fisrc/nogl -Fisrc/game -Fisrc/engine \
+	  -Fisrc/lib/vampimg -Fisrc/lib/vampimg/JpegLib -Fisrc/lib/vampimg/ZLib \
+	  -FUbuild/native-headless -obuild/native-headless/Doom2DF \
+	  src/game/Doom2DF.lpr
+
+test: poc wasm-headless-asyncify native-headless
+	@set -e; mkdir -p build/wasm-smoke build/native-smoke; \
+	check_smoke() { \
+	  local label="$$1"; local log="$$2"; shift 2; \
+	  echo "=== $$label ==="; \
+	  set +e; "$$@" >"$$log" 2>&1; local rc=$$?; set -e; \
+	  cat "$$log"; \
+	  if grep -Eqi "(wasm trap|unreachable|out of bounds memory|segmentation fault|runtime error 216)" "$$log"; then \
+	    echo "ERROR: $$label crashed with trap/fault (rc=$$rc)" >&2; exit 1; \
+	  fi; \
+	  if ! grep -Eqi "(CON:|Doom 2D|game\.wad|WAD)" "$$log"; then \
+	    echo "ERROR: $$label did not produce expected engine startup logs (rc=$$rc)" >&2; exit 1; \
+	  fi; \
+	}; \
+	check_smoke "Doom2DF.wasm (Wasmtime)" build/wasm-smoke/raw.log \
+	  $(WASMTIME) --dir=build/wasm-smoke::/ build/wasm-headless/Doom2DF.wasm --rw-dir / --ro-dir / --con-stdout; \
+	check_smoke "Doom2DF_asyncify.wasm (Wasmtime)" build/wasm-smoke/asyncify.log \
+	  $(WASMTIME) --dir=build/wasm-smoke::/ build/wasm-headless/Doom2DF_asyncify.wasm --rw-dir / --ro-dir / --con-stdout; \
+	check_smoke "Native Doom2DF" build/native-smoke/native.log \
+	  build/native-headless/Doom2DF --rw-dir build/native-smoke --ro-dir build/native-smoke --con-stdout
+
+clean:
+	rm -rf build

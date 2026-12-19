@@ -147,7 +147,8 @@ begin
     'm68k' {$ELSEIF DEFINED(CPUSPARC)}
     'unknown-sparc' {$ELSEIF DEFINED(CPUPOWERPC)}
     'unknown-ppc' {$ELSEIF DEFINED(CPU86) OR DEFINED(CPU87)}
-    'unknown-intel' {$ELSE}
+    'unknown-intel' {$ELSEIF DEFINED(CPUWASM32)}
+    'wasm32' {$ELSE}
     'unknown-arch' {$ENDIF};
 
   mode := {$IF DEFINED(CPU64)}

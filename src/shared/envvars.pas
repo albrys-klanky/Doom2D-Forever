@@ -33,13 +33,19 @@ implementation
     utils;
 
 
-{$IFDEF WINDOWS}
+{$IF DEFINED(WINDOWS)}
 function setenv(const VarStr: PChar; const VarVal: PChar; Repl: cint): cint;
 begin
   if (SetEnvironmentVariable(VarStr, VarVal)) then
     Result := 0
   else
     Result := -1;
+end;
+{$ELSEIF DEFINED(CPUWASM32)}
+function setenv(const VarStr: PChar; const VarVal: PChar; Repl: cint): cint;
+begin
+  // WASI Preview 1 environment variables are read-only from the host.
+  Result := -1;
 end;
 {$ELSE}
 {$LINKLIB c}
