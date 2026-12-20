@@ -1,0 +1,112 @@
+name: Deploy GitHub Pages
+
+on:
+  push:
+    branches: ["web-master"]
+    tags: ["v*"]
+  pull_request:
+    branches: ["web-master"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build-and-test-pages:
+    name: Build WASM + Web Client & Run Browser P2P E2E
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Build WASM toolchain image
+        run: docker build -f Dockerfile.wasm -t d2df-wasm-builder .
+
+      - name: Compile Doom2DF.wasm & fetch DF-Assets
+        run: |
+          docker run --rm -u "$(id -u):$(id -g)" -e HOME=/tmp \
+            -v "${{ github.workspace }}:/src" -w /src d2df-wasm-builder \
+            bash -lc "make -f Makefile.wasm wasm-web assets"
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@249970729cb0ef3589644e289644e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Install web dependencies & run unit tests, typecheck, and audit
+        run: |
+          npm --prefix web ci
+          npm --prefix web test
+          npm --prefix web run typecheck:tests
+          npm --prefix web audit --omit=dev --audit-level=moderate
+
+      - name: Build production GitHub Pages bundle
+        env:
+          NODE_ENV: production
+          VITE_ENABLE_TEST_HOOK: "0"
+          VITE_DEFAULT_SIGNALING_URL: ${{ vars.D2DF_DEFAULT_SIGNALING_URL || 'wss://87-120-193-90.sslip.io/signal' }}
+          VITE_DEFAULT_BRIDGE_URL: ${{ vars.D2DF_DEFAULT_BRIDGE_URL || 'wss://87-120-193-90.sslip.io/bridge' }}
+        run: |
+          npm --prefix web run build
+          touch web/dist/.nojekyll
+
+      - name: Ensure Chromium/Chrome binary is available for browser E2E
+        run: |
+          CHROME_PATH="$(command -v google-chrome || command -v google-chrome-stable || command -v chromium || command -v chromium-browser || true)"
+          if [[ -z "${CHROME_PATH}" ]]; then
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq --no-install-recommends chromium-browser || sudo apt-get install -y -qq --no-install-recommends chromium
+            CHROME_PATH="$(command -v chromium-browser || command -v chromium || true)"
+          fi
+          if [[ -z "${CHROME_PATH}" ]]; then
+            echo "Error: no Chrome or Chromium binary available" >&2
+            exit 1
+          fi
+          echo "CHROME_BIN=${CHROME_PATH}" >> "$GITHUB_ENV"
+
+      - name: Run Browser-to-Browser WebRTC P2P & Singleplayer E2E Suite
+        run: node tests/equivalence/multiplayer/run-browser-p2p-e2e.mjs
+
+      - name: Upload GitHub Pages site artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: github-pages-site
+          path: web/dist
+          include-hidden-files: true
+
+  publish-gh-pages:
+    name: Publish to gh-pages branch
+    needs: [build-and-test-pages]
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download built site artifact
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: github-pages-site
+          path: site-dist
+
+      - name: Push clean orphan commit to gh-pages
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          cd site-dist
+          touch .nojekyll
+          git init -b gh-pages
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -m "chore(pages): deploy Web-Doom2D-Forever (${SHA})"
+          git remote add origin "https://x-access-token:${GITHUB_TOKEN}@github.com/${REPO}.git"
+          git push --force origin gh-pages:gh-pages

@@ -1,0 +1,89 @@
+{
+  "log": {
+    "level": "info",
+    "timestamp": true
+  },
+  "dns": {
+    "servers": [
+      {
+        "type": "udp",
+        "tag": "dns-warp",
+        "server": "1.1.1.1",
+        "detour": "warp-out"
+      }
+    ],
+    "final": "dns-warp"
+  },
+  "inbounds": [
+    {
+      "type": "tun",
+      "tag": "d2df-tun",
+      "interface_name": "warp0",
+      "address": [
+        "172.19.0.1/30",
+        "fdfe:dcba:9876::1/126"
+      ],
+      "mtu": 1280,
+      "auto_route": true,
+      "strict_route": false,
+      "stack": "gvisor",
+      "include_uid": [
+        997
+      ],
+      "route_exclude_address": [
+        "127.0.0.0/8",
+        "::1/128"
+      ]
+    }
+  ],
+  "endpoints": [
+    {
+      "type": "awg",
+      "tag": "warp-out",
+      "private_key": "REPLACE_WITH_U_VPNET_WARP_PRIVATE_KEY",
+      "address": [
+        "172.16.0.2/32",
+        "REPLACE_WITH_U_VPNET_WARP_IPV6/128"
+      ],
+      "mtu": 1280,
+      "udp_timeout": "5m",
+      "peers": [
+        {
+          "address": "162.159.192.8",
+          "port": 2408,
+          "public_key": "bmXOC+F1FxEMF9dyiK2H5/1SUtzH0JuVo51h2wPfgyo=",
+          "allowed_ips": [
+            "0.0.0.0/0",
+            "::/0"
+          ],
+          "persistent_keepalive_interval": 25,
+          "reserved": [
+            0,
+            0,
+            0
+          ]
+        }
+      ]
+    }
+  ],
+  "outbounds": [],
+  "route": {
+    "final": "warp-out",
+    "rules": [
+      {
+        "inbound": [
+          "d2df-tun"
+        ],
+        "ip_is_private": true,
+        "action": "reject"
+      },
+      {
+        "inbound": [
+          "d2df-tun"
+        ],
+        "action": "route",
+        "outbound": "warp-out"
+      }
+    ]
+  }
+}

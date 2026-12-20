@@ -50,9 +50,11 @@ export class NetworkLobbyController {
     (localStorage.getItem('d2df_net_mode') as LobbyTabMode) || 'manual';
   private signalingUrl: string =
     localStorage.getItem('d2df_sig_url') ||
+    (import.meta.env.VITE_DEFAULT_SIGNALING_URL || '').trim() ||
     `${window.location.protocol === 'https:' ? 'wss' : 'ws'}://${window.location.hostname || 'localhost'}:8787`;
   private bridgeUrl: string =
     localStorage.getItem('d2df_bridge_url') ||
+    (import.meta.env.VITE_DEFAULT_BRIDGE_URL || '').trim() ||
     `${window.location.protocol === 'https:' ? 'wss' : 'ws'}://${window.location.hostname || 'localhost'}:8788`;
   private bridgeTargetInput: string =
     localStorage.getItem('d2df_bridge_target') || '127.0.0.1:25666';
