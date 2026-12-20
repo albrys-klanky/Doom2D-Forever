@@ -474,4 +474,153 @@ describe('AutoProxyPool (master server & public IPv4 bridge routing)', () => {
     expect(sockets[1].closed).toBe(true);
     expect(sockets[2].closed).toBe(true);
   });
+
+  it('hedges unanswered sessions across fresh sockets, pins winner, and caches target_blocked', () => {
+    vi.useFakeTimers();
+    try {
+      const sockets: FakeWs[] = [];
+      const errors: string[] = [];
+      const router = new NetRouter();
+      const mem = new WebAssembly.Memory({ initial: 1 });
+      router.setMemory(mem);
+      const pool = new AutoProxyPool(router, {
+        bridgeUrl: 'wss://bridge.example/bridge',
+        wsFactory: () => {
+          const ws = new FakeWs();
+          sockets.push(ws);
+          return ws;
+        },
+        onError: (m) => errors.push(m),
+        hedgeDelayMs: 200,
+        maxHedgeLegs: 4,
+        maxConcurrentHedgeLegs: 2,
+        blockedTargetTtlMs: 5000,
+      });
+      router.setHostResolver((h) => pool.resolveHostname(h));
+      router.setAutoProxyHandler((dst, port, src, payload) =>
+        pool.sendOutbound(dst, port, src, payload)
+      );
+
+      const imp = router.createImports() as Record<string, (...args: number[]) => number>;
+      const fd = imp.net_socket_create(2);
+      expect(imp.net_socket_bind(fd, 0, 50200)).toBe(0);
+      const dv = new DataView(mem.buffer);
+      new Uint8Array(mem.buffer).set(Buffer.from('dfms.doom2d.org\0'), 16);
+      expect(imp.net_resolve_host(16, 64)).toBe(0);
+      const vipBe = dv.getUint32(64, true);
+
+      // Leg 0 opens and sends initial packet but receives no reply.
+      new Uint8Array(mem.buffer).set([0x8f, 0xff, 0x01, 0x02], 128);
+      expect(imp.net_socket_send(fd, vipBe, 25665, 128, 4)).toBe(4);
+      expect(sockets).toHaveLength(1);
+      sockets[0].triggerOpen();
+      sockets[0].triggerJson({ type: 'proxy_opened', virtual_ip: '10.201.0.1' });
+      expect(sockets[0].sent).toHaveLength(2);
+
+      // After hedgeDelayMs, leg 1 spawns and replays the initial packet once opened.
+      vi.advanceTimersByTime(200);
+      expect(sockets).toHaveLength(2);
+      sockets[1].triggerOpen();
+      sockets[1].triggerJson({ type: 'proxy_opened', virtual_ip: '10.201.0.2' });
+      expect(sockets[1].sent).toHaveLength(2);
+
+      // After another hedgeDelayMs, leg 2 spawns and rotates leg 0 out (maxConcurrentHedgeLegs=2).
+      vi.advanceTimersByTime(200);
+      expect(sockets).toHaveLength(3);
+      expect(sockets[0].closed).toBe(true);
+      expect(sockets[1].closed).toBe(false);
+      sockets[2].triggerOpen();
+      sockets[2].triggerJson({ type: 'proxy_opened', virtual_ip: '10.201.0.3' });
+
+      // Leg 2 receives the first binary UDP frame -> wins, closes leg 1, cancels further hedges.
+      const reply = encodeBridgeUdpFrame(
+        ipv4ToBe('10.201.0.3')!,
+        25665,
+        50200,
+        new Uint8Array([7, 8, 9])
+      );
+      sockets[2].triggerBinary(reply);
+      expect(sockets[1].closed).toBe(true);
+      vi.advanceTimersByTime(1000);
+      expect(sockets).toHaveLength(3);
+
+      // Subsequent outbound packets go strictly to winner leg 2.
+      const beforeTx = sockets[2].sent.length;
+      expect(imp.net_socket_send(fd, vipBe, 25665, 128, 4)).toBe(4);
+      expect(sockets[2].sent.length).toBe(beforeTx + 1);
+
+      // Late frame from losing leg 1 is ignored.
+      const rxBefore = pool.getStats().rxPackets;
+      sockets[1].triggerBinary(
+        encodeBridgeUdpFrame(ipv4ToBe('10.201.0.2')!, 25665, 50200, new Uint8Array([1]))
+      );
+      expect(pool.getStats().rxPackets).toBe(rxBefore);
+
+      // target_blocked errors are negatively cached until TTL expires.
+      expect(pool.sendOutbound(ipv4ToBe('46.30.41.71')!, 1005, 50200, new Uint8Array([1]))).toBe(
+        true
+      );
+      const blockedWs = sockets[sockets.length - 1];
+      blockedWs.triggerOpen();
+      blockedWs.triggerJson({
+        type: 'error',
+        code: 'target_blocked',
+        message: 'port 1005 blocked',
+      });
+      expect(blockedWs.closed).toBe(true);
+      expect(errors).toHaveLength(1);
+      const countAfterBlock = sockets.length;
+      expect(pool.sendOutbound(ipv4ToBe('46.30.41.71')!, 1005, 50200, new Uint8Array([1]))).toBe(
+        false
+      );
+      expect(sockets).toHaveLength(countAfterBlock);
+      expect(errors).toHaveLength(1);
+
+      // After TTL expires, the target can be tried again.
+      vi.advanceTimersByTime(5001);
+      expect(pool.sendOutbound(ipv4ToBe('46.30.41.71')!, 1005, 50200, new Uint8Array([1]))).toBe(
+        true
+      );
+      expect(sockets).toHaveLength(countAfterBlock + 1);
+
+      pool.dispose();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+  it('rotates exhausted unanswered session on retry instead of staying pinned to dead sockets', () => {
+    vi.useFakeTimers();
+    try {
+      const sockets: FakeWs[] = [];
+      const router = new NetRouter();
+      const pool = new AutoProxyPool(router, {
+        bridgeUrl: 'wss://bridge.example/bridge',
+        wsFactory: () => {
+          const ws = new FakeWs();
+          sockets.push(ws);
+          return ws;
+        },
+        hedgeDelayMs: 200,
+        maxHedgeLegs: 2,
+        maxConcurrentHedgeLegs: 2,
+      });
+
+      const dst = ipv4ToBe('46.30.41.71')!;
+      expect(pool.sendOutbound(dst, 25665, 49152, new Uint8Array([1, 2, 3, 4]))).toBe(true);
+      expect(sockets).toHaveLength(1);
+      vi.advanceTimersByTime(200);
+      expect(sockets).toHaveLength(2);
+
+      // After exhausting maxHedgeLegs with zero replies, a fresh retry rotates the session.
+      vi.advanceTimersByTime(1100);
+      expect(pool.sendOutbound(dst, 25665, 49152, new Uint8Array([5, 6, 7, 8]))).toBe(true);
+      expect(sockets).toHaveLength(3);
+      expect(sockets[0].closed).toBe(true);
+      expect(sockets[1].closed).toBe(true);
+
+      pool.dispose();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
