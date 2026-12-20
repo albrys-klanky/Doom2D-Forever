@@ -888,7 +888,10 @@ async function main() {
       await b3.pressKey('Enter', 'Enter', 13); // New Game
       await b3.pressKey('ArrowDown', 'ArrowDown', 40); // 2 Players
       await b3.pressKey('ArrowDown', 'ArrowDown', 40); // Campaign
-      await b3.pressKey('Enter', 'Enter', 13);
+      await b3.pressKey('Enter', 'Enter', 13); // open CampaignMenu
+      // Focus lsWAD file list, select first megawad (doom2d.pk3), then return focus to menu
+      await b3.pressKey('Enter', 'Enter', 13); // activate lsWAD
+      await b3.pressKey('ArrowDown', 'ArrowDown', 40); // move past initial entry to doom2d.pk3
       const campLogs = await b3.waitForLog(
         (t) => t.includes('TGUIFileListBox.SelectedItem -> "/maps/'),
         15000,
@@ -898,6 +901,7 @@ async function main() {
         !campLogs.includes('TGUIFileListBox.SelectedItem -> "//'),
         `[U4] Duplicate leading slash found in SelectedItem log`
       );
+      await b3.pressKey('Enter', 'Enter', 13); // deactivate lsWAD -> back to mCampaignMenu
       // Wrap up to Start Game button in mCampaignMenu and launch
       await b3.pressKey('ArrowUp', 'ArrowUp', 38);
       await b3.pressKey('Enter', 'Enter', 13);
