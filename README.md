@@ -1,56 +1,55 @@
 # Doom 2D Forever Web
 
-Веб-порт игры **Doom 2D Forever** (форк с веткой по умолчанию `web-master`, основанной на стабильном апстрим-коммите), работающий прямо в браузере через **WebAssembly + WebGL2 + Web Audio API** с поддержкой PWA/офлайн-режима, P2P-мультиплеера (WebRTC) и кроссплея с классическими нативными серверами через прокси-мост `d2df-bridge`.
+WebAssembly port of **Doom 2D Forever** (default branch `web-master`, based on the stable upstream release commit), running directly in the browser via **WebAssembly (WASI + Asyncify) + WebGL2 + Web Audio API**, with offline PWA support, WebRTC P2P multiplayer, and crossplay with native servers via the `d2df-bridge` proxy.
 
-Исходный проект Doom 2D Forever распространяется под лицензией **GPLv3** (см. `COPYING`, оригинальное описание сохранено в `README`). Ветки `master`, `d2df-editor.git` и `renders_updated` сохранены из upstream без изменений.
+The upstream Doom 2D Forever project is licensed under **GPLv3** (see [`COPYING`](COPYING); the original upstream README is preserved in [`README`](README)). Upstream branches (`master`, `d2df-editor.git`, `renders_updated`) are kept untouched.
 
-## Основные возможности
+## Key Features
 
-- **Полная совместимость движка (proto 188)**: компиляция ядра Pascal в `Doom2DF.wasm` (WASI + Asyncify) с загрузкой оригинальных ресурсов `DF-Assets`.
-- **Графика и звук в браузере**: драйвер `WebGL2`, `Web Audio API` (включая трекерную музыку MOD/XM/S3M/IT через `@audio/decode-mod`) и ввод с поддержкой клавиатуры, мыши, сенсорного управления и геймпадов.
-- **Русский язык и CP1251**: корректная работа кириллических консольных команд, ников, названий карт, чата и файлов конфигурации.
-- **Три режима игры**:
-  - **Одиночная игра и боты** — полностью локально, с сохранением настроек и сейвов в IndexedDB.
-  - **Браузерный P2P-мультиплеер** — WebRTC DataChannel (ручной обмен SDP или комнаты по коду через `scripts/signaling-server.mjs`).
-  - **Кроссплей с нативными серверами** — через Rust-мост `bridge/` (`d2df-bridge`, WebSocket / HTTP/3 WebTransport ↔ ENet UDP), включая обратные туннели.
-- **PWA и офлайн-режим**: установка на рабочий стол и кэширование ресурсов через Service Worker.
+- **Full engine & protocol parity (proto 188)**: Pascal game engine compiled to `Doom2DF.wasm` with official `DF-Assets` loading and Windows-1251 text support.
+- **Browser rendering, audio & input**: `WebGL2` renderer, `Web Audio API` (including MOD/XM/S3M/IT tracker playback via `@audio/decode-mod`), keyboard, mouse, touch controls, and Gamepad API support.
+- **Three gameplay modes**:
+  - **Singleplayer & bots** — runs completely locally with IndexedDB persistence for configs and saves.
+  - **Browser P2P multiplayer** — WebRTC DataChannel (manual SDP exchange or room codes via `scripts/signaling-server.mjs`).
+  - **Native server crossplay** — via the Rust `d2df-bridge` proxy (`bridge/`, WebSocket / HTTP/3 WebTransport <-> ENet UDP), including reverse tunnels for native clients joining a browser host.
+- **Offline PWA**: installable web app with Service Worker caching.
 
-## Структура репозитория
+## Repository Layout
 
-- `src/` — исходный код Doom 2D Forever (Pascal/C) и веб-адаптеры (`src/web/`).
-- `web/` — веб-интерфейс и рантайм на TypeScript + Vite + Tailwind CSS + Vitest.
-- `bridge/` — серверный прокси-мост `d2df-bridge` на Rust (Tokio, WebSocket, WebTransport).
-- `scripts/signaling-server.mjs` — опциональный сервер сигналинга для P2P-комнат.
-- `scripts/package-release.sh` — сборка детерминированного релизного архива (`web/` + `d2df-bridge`).
-- `deploy/` — `Caddyfile`, hardened systemd-юнит `d2df-bridge.service` и инструкция `README-DEPLOY.md`.
-- `tests/equivalence/` — комплексные тесты эквивалентности нативной и веб-версии.
-- `docs/` — отчёты верификации, руководство по тестам и разворачиванию.
+- `src/` — Doom 2D Forever engine sources (Pascal/C) and web platform adapters (`src/web/`).
+- `web/` — TypeScript + Vite + Tailwind CSS + Vitest web frontend and WASI/WebGL2/WebAudio/Network runtime.
+- `bridge/` — Rust proxy server `d2df-bridge` (Tokio, WebSocket, HTTP/3 WebTransport).
+- `scripts/signaling-server.mjs` — optional zero-dependency WebRTC room-code signaling server.
+- `scripts/package-release.sh` — deterministic release archive packager (`web/` + `d2df-bridge`).
+- `deploy/` — `Caddyfile`, hardened systemd unit `d2df-bridge.service`, and deployment guide `README-DEPLOY.md`.
+- `tests/equivalence/` — Native vs WASM equivalence test suites (core/ABI, singleplayer, multiplayer/crossplay, visual screenshots).
+- `docs/` — verification reports, equivalence test matrix, and deployment documentation.
 
-## Релизный пакет и разворачивание
+## Release Packaging & Deployment
 
-При публикации тега `v*` workflow [`.github/workflows/wasm-release.yml`](.github/workflows/wasm-release.yml) выполняет полный цикл сборки, проверки эквивалентности и формирует релизный архив:
+Pushing a `v*` tag triggers [`.github/workflows/wasm-release.yml`](.github/workflows/wasm-release.yml), which runs the full build and equivalence test suites and publishes a deterministic release archive:
 
 `doom2d-forever-web-<version>-linux-x86_64.tar.gz`
 
-Внутри архива:
-- `web/` — готовая продакшн-сборка статических ресурсов (без тестовых хуков `__d2dfTest`);
-- `bridge/d2df-bridge` — бинарник прокси-моста для Linux x86_64;
+Archive contents:
+- `web/` — production static PWA assets (`index.html`, JS/CSS, Service Worker, `Doom2DF.wasm`, `DF-Assets`, built without `__d2dfTest`);
+- `bridge/d2df-bridge` — compiled Linux x86_64 proxy binary;
 - `deploy/` — `Caddyfile`, `d2df-bridge.service`, `docker-compose.yml`;
-- `scripts/signaling-server.mjs` — сигналинг-сервер;
-- `README-DEPLOY.md` — подробная инструкция по запуску;
-- `COPYING` — лицензия GPLv3.
+- `scripts/signaling-server.mjs` — optional signaling server;
+- `README-DEPLOY.md` — deployment instructions;
+- `COPYING` — GPLv3 license.
 
-К каждому релизу прикладываются `SHA256SUMS` и SLSA build provenance attestation (`actions/attest-build-provenance`).
+Each release includes `SHA256SUMS` and a SLSA build provenance attestation (`actions/attest-build-provenance`).
 
-Локальная упаковка архива:
+Local packaging:
 
 ```bash
 bash scripts/package-release.sh v0.1.0 linux-x86_64 dist-release
 ```
 
-## Локальная разработка и тестирование
+## Local Development & Testing
 
-### Веб-интерфейс и модульные тесты
+### Web Frontend & Unit Tests
 ```bash
 npm --prefix web ci
 npm --prefix web test
@@ -58,28 +57,28 @@ npm --prefix web run typecheck:tests
 NODE_ENV=production npm --prefix web run build
 ```
 
-### Прокси-мост (Rust)
+### Rust Bridge
 ```bash
 cargo test --features webtransport --locked --manifest-path bridge/Cargo.toml
 cargo build --release --features webtransport --locked --manifest-path bridge/Cargo.toml
 ```
 
-### Наборы тестов эквивалентности (Native vs WASM)
-Подробнее см. [`docs/EQUIVALENCE_TEST_SUITE.md`](docs/EQUIVALENCE_TEST_SUITE.md):
-- **Core / ABI & upstream**: `make -f Makefile.wasm test-upstream test-core`
-- **Одиночная игра (SP1–SP5)**: `make -f Makefile.wasm test-singleplayer`
-- **Мультиплеер и кроссплей (M1–M5)**: `make -f Makefile.wasm test-multiplayer`
-- **Сравнение скриншотов (V1–V8, Native OpenGL vs WebGL2)**: `make -f Makefile.wasm test-visual`
+### Equivalence Test Suites (Native vs WASM)
+See [`docs/EQUIVALENCE_TEST_SUITE.md`](docs/EQUIVALENCE_TEST_SUITE.md) for details:
+- **Upstream & Core Pascal / ENet ABI**: `make -f Makefile.wasm test-upstream test-core`
+- **Singleplayer (SP1–SP5)**: `make -f Makefile.wasm test-singleplayer`
+- **Multiplayer & Crossplay (M1–M5)**: `make -f Makefile.wasm test-multiplayer`
+- **Screenshot Visual Comparison (V1–V8, Native OpenGL vs WebGL2)**: `make -f Makefile.wasm test-visual`
 
-## Безопасность
+## Security
 
-См. [`SECURITY.md`](SECURITY.md). В репозитории включены:
-- CodeQL (`javascript-typescript`, `actions`),
-- Dependabot (`github-actions`, `npm`, `cargo`),
-- Secret Scanning и Push Protection,
-- закрепление всех GitHub Actions по полному SHA коммита (`sha_pinning_required: true`),
-- защита основной ветки `web-master` (правила PR, обязательные проверки CI и разрешение тредов ревью).
+See [`SECURITY.md`](SECURITY.md). Repository hardening includes:
+- CodeQL analysis (`javascript-typescript`, `actions`),
+- Dependabot updates (`github-actions`, `npm`, `cargo`) targeting `web-master`,
+- Secret Scanning and Push Protection,
+- Full 40-character SHA pinning for all GitHub Actions (`sha_pinning_required: true`),
+- Branch ruleset protection on `web-master` requiring pull requests, review thread resolution, and passing CI/CodeQL status checks.
 
-## Лицензия
+## License
 
-GNU General Public License v3.0 — см. файл [`COPYING`](COPYING).
+GNU General Public License v3.0 — see [`COPYING`](COPYING).

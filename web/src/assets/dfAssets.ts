@@ -59,7 +59,7 @@ function base64ToBytes(b64: string): Uint8Array {
 export async function fetchManifest(): Promise<AssetManifest> {
   const res = await fetch('./assets/manifest.json', { cache: 'no-cache' });
   if (!res.ok) {
-    throw new Error(`Не удалось загрузить assets/manifest.json (HTTP ${res.status})`);
+    throw new Error(`Failed to load assets/manifest.json (HTTP ${res.status})`);
   }
   return (await res.json()) as AssetManifest;
 }
@@ -102,7 +102,7 @@ export async function loadOfficialAssetsIntoVfs(
     const versionQuery = entry.sha256 ? `?v=${encodeURIComponent(entry.sha256)}` : '';
     const resp = await fetch(`./assets/${entry.url}${versionQuery}`);
     if (!resp.ok) {
-      throw new Error(`Ошибка загрузки ${entry.url} (HTTP ${resp.status})`);
+      throw new Error(`Failed to download ${entry.url} (HTTP ${resp.status})`);
     }
 
     let bytes: Uint8Array;
@@ -211,7 +211,7 @@ export async function exportSavesJson(): Promise<SaveExportBundle> {
 export async function importSavesJson(jsonText: string, vfs?: WasiVfs | null): Promise<number> {
   const parsed = JSON.parse(jsonText) as Partial<SaveExportBundle>;
   if (parsed.format !== 'doom2df-web-saves-v1' || !Array.isArray(parsed.files)) {
-    throw new Error('Неверный формат архива сохранений');
+    throw new Error('Invalid save archive format');
   }
   let count = 0;
   for (const item of parsed.files) {

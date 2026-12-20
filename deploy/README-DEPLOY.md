@@ -1,27 +1,27 @@
-# Разворачивание релизного пакета Doom 2D Forever Web
+# Deploying the Doom 2D Forever Web Release Package
 
-Этот архив содержит всё необходимое для запуска веб-версии Doom 2D Forever и серверного прокси-моста:
+This release archive bundles everything needed to host the Doom 2D Forever web frontend and its crossplay bridge proxy:
 
-- `web/` — готовая статическая PWA-сборка (`index.html`, JS/CSS, Service Worker, `Doom2DF.wasm`, ресурсы `assets/`).
-- `bridge/d2df-bridge` — прокси-мост (WebSocket / HTTP/3 WebTransport ↔ ENet UDP) для подключения к классическим серверам Doom 2D Forever и гибридного хостинга.
-- `scripts/signaling-server.mjs` — опциональный WebRTC-сигналинг для комнат по короткому коду.
-- `deploy/Caddyfile` — пример конфигурации Caddy с HTTPS, кэшированием и проксированием `/bridge` и `/signal`.
-- `deploy/d2df-bridge.service` — hardened systemd-юнит для `d2df-bridge`.
-- `deploy/docker-compose.yml` — пример запуска всего стека через Docker Compose.
+- `web/` — production static PWA assets (`index.html`, JS/CSS, Service Worker, `Doom2DF.wasm`, `assets/`).
+- `bridge/d2df-bridge` — proxy server (WebSocket / HTTP/3 WebTransport <-> ENet UDP) for connecting to native Doom 2D Forever servers and hybrid hosting.
+- `scripts/signaling-server.mjs` — optional WebRTC room-code signaling server.
+- `deploy/Caddyfile` — sample Caddy reverse-proxy config with HTTPS, cache headers, and `/bridge` + `/signal` routes.
+- `deploy/d2df-bridge.service` — hardened systemd unit for `d2df-bridge`.
+- `deploy/docker-compose.yml` — sample full-stack Docker Compose configuration.
 
-## 1. Проверка контрольной суммы
+## 1. Verify Integrity & Provenance
 
 ```bash
 sha256sum -c SHA256SUMS
 ```
 
-При необходимости также можно проверить подлинность сборки (SLSA provenance):
+Verify the GitHub SLSA build provenance attestation:
 
 ```bash
 gh attestation verify doom2d-forever-web-*.tar.gz -R albrys-klanky/Doom2D-Forever
 ```
 
-## 2. Запуск прокси-моста `d2df-bridge` (systemd)
+## 2. Run `d2df-bridge` via systemd
 
 ```bash
 sudo useradd --system --no-create-home --shell /usr/sbin/nologin d2df
@@ -31,7 +31,7 @@ sudo install -m 0644 deploy/d2df-bridge.service /etc/systemd/system/d2df-bridge.
 cat <<'ENV' | sudo tee /etc/d2df-bridge.env
 D2DF_BRIDGE_WS_LISTEN=127.0.0.1:8788
 D2DF_BRIDGE_PUBLIC_HOST=play.example.com
-D2DF_BRIDGE_TOKEN=замените-на-длинный-секретный-токен
+D2DF_BRIDGE_TOKEN=replace-with-a-strong-secret-token
 D2DF_BRIDGE_ALLOW_PRIVATE=false
 D2DF_BRIDGE_TUNNEL_PORT_START=25700
 D2DF_BRIDGE_TUNNEL_PORT_END=25799
@@ -42,11 +42,11 @@ sudo systemctl daemon-reload
 sudo systemctl enable --now d2df-bridge
 ```
 
-## 3. Публикация веб-ресурсов (`web/`)
+## 3. Serve Static Web Assets (`web/`)
 
-Скопируйте содержимое `web/` в корень вашего веб-сервера (например, `/srv/www`) и подключите `deploy/Caddyfile` (или эквивалентную конфигурацию nginx).
+Copy `web/` to your web server root (for example `/srv/www`) and configure Caddy using `deploy/Caddyfile` (or an equivalent nginx configuration).
 
-Рекомендации безопасности:
-- Не включайте `D2DF_BRIDGE_ALLOW_PRIVATE=true` на публичном сервере (защита от SSRF).
-- Задайте `D2DF_BRIDGE_TOKEN` или ограничьте список целей через `D2DF_BRIDGE_ALLOW_SERVERS`.
-- Отдавайте `sw.js`, `manifest.webmanifest`, `assets/manifest.json` и `*.wasm` без агрессивного кэширования.
+Security recommendations:
+- Keep `D2DF_BRIDGE_ALLOW_PRIVATE=false` on public hosts (SSRF protection).
+- Set `D2DF_BRIDGE_TOKEN` or restrict destinations via `D2DF_BRIDGE_ALLOW_SERVERS`.
+- Do not aggressively cache `sw.js`, `manifest.webmanifest`, `assets/manifest.json`, or `*.wasm`.

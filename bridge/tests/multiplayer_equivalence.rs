@@ -35,7 +35,7 @@ fn free_tcp_port() -> u16 {
 }
 
 fn free_udp_port_range() -> (u16, u16) {
-    // Проверяем весь диапазон из 16 последовательных UDP-портов, чтобы избежать коллизий.
+    // Probe the entire 16-port contiguous UDP range to avoid port collisions.
     for _ in 0..30 {
         let probe = std::net::UdpSocket::bind("127.0.0.1:0").expect("bind ephemeral udp");
         let start = probe.local_addr().unwrap().port();
@@ -80,7 +80,7 @@ async fn spawn_bridge(extra_args: &[&str]) -> BridgeProcess {
         &t_end.to_string(),
     ]);
     cmd.args(extra_args);
-    // Сохраняем вывод stderr для диагностики ошибок запуска и ассертов.
+    // Inherit stderr to aid diagnostics on startup or assertion failures.
     cmd.stdout(Stdio::null()).stderr(Stdio::inherit());
 
     let child = cmd.spawn().expect("spawn d2df-bridge");

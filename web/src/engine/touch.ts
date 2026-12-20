@@ -108,7 +108,7 @@ export class TouchGamepadOverlay {
         </button>
         <button id="touch-btn-kbd" type="button"
           class="h-9 px-2.5 bg-[#0d0f12]/70 border border-[#3b4656]/80 text-[11px] font-mono-code font-semibold text-[#cbd5e1]">
-          КЛАВ.
+          KEYB
         </button>
       </div>
 
@@ -144,21 +144,21 @@ export class TouchGamepadOverlay {
         <div class="flex items-center gap-2">
           <button data-touch-key="KeyQ" type="button"
             class="touch-key-btn w-14 h-11 bg-[#0d0f12]/65 border border-[#3b4656]/80 text-[11px] font-mono-code font-semibold text-[#e2e8f0]">
-            ОРУЖ.
+            WEAP
           </button>
           <button data-touch-key="KeyE" type="button"
             class="touch-key-btn w-14 h-11 bg-[#0d0f12]/65 border border-[#3b4656]/80 text-[11px] font-mono-code font-semibold text-[#e2e8f0]">
-            ИСП.
+            USE
           </button>
         </div>
         <div class="flex items-center gap-2.5">
           <button data-touch-key="ControlLeft" data-primary="1" type="button"
             class="touch-key-btn w-20 h-16 bg-[#e8482b]/35 border-2 border-[#e8482b]/85 text-xs font-display font-bold tracking-wider uppercase text-white">
-            ОГОНЬ
+            FIRE
           </button>
           <button data-touch-key="Space" type="button"
             class="touch-key-btn w-20 h-16 bg-[#0d0f12]/70 border-2 border-[#475569]/85 text-xs font-display font-bold tracking-wider uppercase text-white">
-            ПРЫЖОК
+            JUMP
           </button>
         </div>
       </div>

@@ -208,7 +208,7 @@ export class WebGL2Host {
       powerPreference: 'high-performance',
     });
     if (!gl) {
-      throw new Error('WebGL2 не поддерживается этим браузером');
+      throw new Error('WebGL2 is not supported by this browser');
     }
     this.gl = gl;
 

@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Версия пакета для ручного прогона (без публикации релиза)"
+        description: "Package version for manual dry-run (does not publish a GitHub Release)"
         required: false
         default: "dry-run"
         type: string
@@ -129,7 +129,7 @@ jobs:
         run: |
           npm --prefix web run build
           if grep -rq "__d2dfTest" web/dist/assets/; then
-            echo "Ошибка: __d2dfTest попал в релизную сборку!" >&2
+            echo "Error: __d2dfTest leaked into release bundle!" >&2
             exit 1
           fi
       - name: Package deterministic release archive (web + d2df-bridge)
@@ -155,19 +155,19 @@ jobs:
           cat <<NOTES > dist-release/RELEASE_NOTES.md
           ## Doom 2D Forever Web ${VERSION}
 
-          Готовый пакет для самостоятельного разворачивания:
-          - \`web/\` — статическая PWA-сборка (HTML/JS/CSS, Service Worker, \`Doom2DF.wasm\`, DF-Assets);
-          - \`bridge/d2df-bridge\` — прокси-мост для кроссплея (WebSocket / HTTP/3 WebTransport ↔ ENet UDP);
-          - \`deploy/\` — \`Caddyfile\`, hardened systemd-юнит \`d2df-bridge.service\` и \`docker-compose.yml\`;
-          - \`scripts/signaling-server.mjs\` — опциональный WebRTC-сигналинг для комнат.
+          Self-hosted deployment package containing:
+          - \`web/\` — production static PWA bundle (HTML/JS/CSS, Service Worker, \`Doom2DF.wasm\`, DF-Assets);
+          - \`bridge/d2df-bridge\` — crossplay proxy binary (WebSocket / HTTP/3 WebTransport <-> ENet UDP);
+          - \`deploy/\` — \`Caddyfile\`, hardened systemd unit \`d2df-bridge.service\`, and \`docker-compose.yml\`;
+          - \`scripts/signaling-server.mjs\` — optional WebRTC room-code signaling server.
 
-          ### Проверка целостности и подлинности
+          ### Integrity & Provenance Verification
           \`\`\`bash
           sha256sum -c SHA256SUMS
           gh attestation verify doom2d-forever-web-${VERSION}-linux-x86_64.tar.gz -R albrys-klanky/Doom2D-Forever
           \`\`\`
 
-          Подробная инструкция по разворачиванию находится в \`README-DEPLOY.md\` внутри архива.
+          See \`README-DEPLOY.md\` inside the archive for full deployment instructions.
           NOTES
           gh release create "${VERSION}" \
             --title "Doom 2D Forever Web ${VERSION}" \

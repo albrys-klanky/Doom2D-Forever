@@ -47,8 +47,8 @@ export interface RuntimeCallbacks {
 const utf8Decoder = new TextDecoder('utf-8');
 
 const CP1251_EXTRA: Record<number, number> = {
-  0x0401: 0xa8, // Ё
-  0x0451: 0xb8, // ё
+  0x0401: 0xa8, // Cyrillic capital IO
+  0x0451: 0xb8, // Cyrillic small io
   0x2116: 0xb9, // №
   0x00ab: 0xab, // «
   0x00bb: 0xbb, // »
@@ -75,7 +75,7 @@ export function encodeCp1251(str: string): Uint8Array {
     if (code < 0x80) {
       out[i] = code;
     } else if (code >= 0x0410 && code <= 0x044f) {
-      // А..Я (0xC0..0xDF), а..я (0xE0..0xFF)
+      // Cyrillic uppercase (0xC0..0xDF) and lowercase (0xE0..0xFF)
       out[i] = code - 0x0410 + 0xc0;
     } else {
       out[i] = CP1251_EXTRA[code] ?? 0x3f; // '?'
@@ -249,7 +249,7 @@ export class Doom2DFRuntime {
   }
 
   async preloadAssets(): Promise<AssetManifest> {
-    this.callbacks.onStatus?.('loading-assets', 'Подготовка официальных ассетов DF-Assets...');
+    this.callbacks.onStatus?.('loading-assets', 'Preparing official DF-Assets...');
     const tempVfs = new WasiVfs(['Doom2DF']);
     const manifest = await loadOfficialAssetsIntoVfs(tempVfs, (p) =>
       this.callbacks.onAssetProgress?.(p)
@@ -267,7 +267,7 @@ export class Doom2DFRuntime {
     if (myRunId !== this.runId) return;
 
     this.audioHost.unlock();
-    this.callbacks.onStatus?.('loading-assets', 'Загрузка ресурсов DF-Assets...');
+    this.callbacks.onStatus?.('loading-assets', 'Loading DF-Assets resources...');
 
     const args = [
       'Doom2DF',
@@ -309,11 +309,11 @@ export class Doom2DFRuntime {
       await hydrateUserFilesIntoVfs(vfs);
       if (myRunId !== this.runId) return;
 
-      this.callbacks.onStatus?.('loading-wasm', 'Загрузка и компиляция Doom2DF.wasm...');
+      this.callbacks.onStatus?.('loading-wasm', 'Loading and compiling Doom2DF.wasm...');
       if (!this.compiledModule) {
         const resp = await fetch('./doom2df.wasm');
         if (!resp.ok) {
-          throw new Error(`Не удалось загрузить doom2df.wasm (HTTP ${resp.status})`);
+          throw new Error(`Failed to fetch doom2df.wasm (HTTP ${resp.status})`);
         }
         const bytes = await resp.arrayBuffer();
         this.compiledModule = await WebAssembly.compile(bytes);
@@ -439,14 +439,14 @@ export class Doom2DFRuntime {
         .then(() => {
           if (myRunId !== this.runId) return;
           this.cleanupAfterExit();
-          this.callbacks.onStatus?.('stopped', 'Игра завершена.');
+          this.callbacks.onStatus?.('stopped', 'Game exited.');
         })
         .catch((err: unknown) => {
           if (myRunId !== this.runId) return;
           this.cleanupAfterExit();
           if (err instanceof WasiExit) {
-            this.callbacks.onLog?.('stdout', `[WASI] Завершение процесса с кодом ${err.code}`);
-            this.callbacks.onStatus?.('stopped', `Игра завершена (код ${err.code}).`);
+            this.callbacks.onLog?.('stdout', `[WASI] Process exited with code ${err.code}`);
+            this.callbacks.onStatus?.('stopped', `Game exited (code ${err.code}).`);
           } else {
             const msg = err instanceof Error ? err.message : String(err);
             this.callbacks.onLog?.('stderr', `[Runtime Error] ${msg}`);

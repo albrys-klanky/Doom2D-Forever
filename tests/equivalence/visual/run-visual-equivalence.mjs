@@ -721,7 +721,7 @@ async function main() {
       id: 'V7_console_cyrillic',
       desc: 'Open console overlay: alpha backdrop + ASCII & CP1251 Cyrillic font',
       lang: 'Russian',
-      commands: ['clear', 'echo VISUAL_EQUIV_OK Привет Мир 12345', 'toggleconsole'],
+      commands: ['clear', 'echo VISUAL_EQUIV_OK \u041f\u0440\u0438\u0432\u0435\u0442 \u041c\u0438\u0440 12345', 'toggleconsole'],
       waitPattern: 'Entering the main loop',
       minSsim: 0.99,
       minPsnr: 42,
@@ -819,7 +819,7 @@ async function main() {
         };
         await waitFile(srvLog, /Entering the main loop/);
 
-        // Запускаем оба клиента ОДНОВРЕМЕННО против одного живого сервера MAP01 Coop.
+        // Run both clients SIMULTANEOUSLY against the same live MAP01 Coop server.
         const natLog = path.join(natDir, 'natcli.log');
         natCliProc = spawn(
           NATIVE_GL_BIN,
@@ -829,7 +829,7 @@ async function main() {
         await waitFile(natLog, /NET: Connection successful\./);
         await waitFile(srvLog, /NET: Client VisNet \[\d+\]/);
 
-        // Web WebGL2 клиент (Chromium) подключается к тому же серверу через мост при активном Native-клиенте
+        // Web WebGL2 client (Chromium) joins the same live server via bridge while Native client stays connected
         await chrome.launch(`${webServer.baseUrl}/?testHook=1`);
         await chrome.evalExpr(`window.__d2dfTest.start({ lang: "English", width: ${WIDTH}, height: ${HEIGHT} })`, true);
         await chrome.waitForLog('Entering the main loop', 15000);
@@ -845,12 +845,12 @@ async function main() {
         await chrome.waitForLog('NET: Connection successful\\.', 15000);
         await waitFile(srvLog, /NET: Client VisWeb \[\d+\]/);
 
-        // Проверяем живой обмен кроссплей-сообщениями при обоих подключённых клиентах
+        // Verify live crossplay chat while both clients are simultaneously in-game
         await chrome.evalExpr(`window.__d2dfTest.exec("chat CROSSPLAY_VISUAL_OK")`, false);
         await waitFile(natLog, /VisWeb: CROSSPLAY_VISUAL_OK/);
         await sleep(500);
 
-        // Снимаем кадры одновременно, пока оба клиента находятся в одном матче
+        // Capture frames simultaneously while both clients remain in the same match
         const [nativeMpImg, webMpImg] = await Promise.all([
           Promise.resolve().then(() => decodeXwd(fs.readFileSync(path.join(fbDir, 'Xvfb_screen0')))),
           chrome.captureCanvasImage(),
@@ -866,8 +866,8 @@ async function main() {
         try {
           assert.ok(cmp.nativeStats.nonBlackPct >= 80, 'V8 Native MP frame mostly blank');
           assert.ok(cmp.webStats.nonBlackPct >= 80, 'V8 Web MP frame mostly blank');
-          // При одновременном подключении P1 и P2 их точки появления на MAP01 слегка смещены,
-          // поэтому пороги учитывают естественный сдвиг камеры между игроками.
+          // With P1 and P2 simultaneously spawned on MAP01, spawn points are slightly offset,
+          // so thresholds account for the natural camera offset between players.
           assert.ok(cmp.ssim >= 0.80, `V8 MP visual divergence: SSIM=${cmp.ssim} < 0.80`);
           assert.ok(cmp.psnr >= 20, `V8 MP visual divergence: PSNR=${cmp.psnr}dB < 20dB`);
           assert.ok(cmp.matchPct >= 80, `V8 MP visual divergence: Match=${cmp.matchPct}% < 80%`);

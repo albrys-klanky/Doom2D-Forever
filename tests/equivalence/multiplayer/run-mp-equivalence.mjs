@@ -287,7 +287,7 @@ async function startBridge(extraArgs = []) {
   proc.stderr.on('data', (d) => { stderrBuf += String(d); });
   const wsUrl = `ws://127.0.0.1:${wsPort}`;
 
-  // Ожидаем готовности TCP-порта, аварийно прерывая при раннем завершении процесса.
+  // Wait for TCP listener readiness, aborting immediately on early child exit.
   const deadline = Date.now() + 5000;
   let ready = false;
   while (Date.now() < deadline) {
@@ -564,9 +564,9 @@ async function main() {
         await wasmCli.waitForLog(/Done loading map\./, 12000);
 
         // Bidirectional CP1251 Cyrillic chat: WASM Client -> Native Server + Native Client #1
-        wasmCli.queueCommand('chat Привет от WASM к Native!');
-        await srv.waitForLog(/\[Chat\] WasmP2: Привет от WASM к Native!/, 8000);
-        await natCli.waitForLog(/\[Chat\] WasmP2: Привет от WASM к Native!/, 8000);
+        wasmCli.queueCommand('chat \u041f\u0440\u0438\u0432\u0435\u0442 \u043e\u0442 WASM \u043a Native!');
+        await srv.waitForLog(/\[Chat\] WasmP2: \u041f\u0440\u0438\u0432\u0435\u0442 \u043e\u0442 WASM \u043a Native!/, 8000);
+        await natCli.waitForLog(/\[Chat\] WasmP2: \u041f\u0440\u0438\u0432\u0435\u0442 \u043e\u0442 WASM \u043a Native!/, 8000);
 
         // RCON from WASM Client -> Native Server: clientlist, server broadcast chat, bot spawn, MAP02 lockstep switch!
         wasmCli.queueCommand('rcon_password crossplay-rcon');
@@ -574,8 +574,8 @@ async function main() {
         await srv.waitForLog(/NativeP1/, 5000);
         await srv.waitForLog(/WasmP2/, 5000);
 
-        wasmCli.queueCommand('rcon say Привет от Сервера всем!');
-        await wasmCli.waitForLog(/Привет от Сервера всем!/, 8000);
+        wasmCli.queueCommand('rcon say \u041f\u0440\u0438\u0432\u0435\u0442 \u043e\u0442 \u0421\u0435\u0440\u0432\u0435\u0440\u0430 \u0432\u0441\u0435\u043c!');
+        await wasmCli.waitForLog(/\u041f\u0440\u0438\u0432\u0435\u0442 \u043e\u0442 \u0421\u0435\u0440\u0432\u0435\u0440\u0430 \u0432\u0441\u0435\u043c!/, 8000);
 
         wasmCli.queueCommand('rcon addbot');
         await natCli.waitForLog(/NET: Player (?!NativeP1 |WasmP2 ).+ \[\d+\] added\./, 8000);
@@ -677,8 +677,8 @@ async function main() {
         );
 
         // Bidirectional Cyrillic broadcast from WASM Host -> Native Client over Reverse Tunnel!
-        wasmHost.queueCommand('chat Привет с WASM-хоста через Reverse Tunnel!');
-        await natCli.waitForLog(/\[Chat\] .*: Привет с WASM-хоста через Reverse Tunnel!/, 8000);
+        wasmHost.queueCommand('chat \u041f\u0440\u0438\u0432\u0435\u0442 \u0441 WASM-\u0445\u043e\u0441\u0442\u0430 \u0447\u0435\u0440\u0435\u0437 Reverse Tunnel!');
+        await natCli.waitForLog(/\[Chat\] .*: \u041f\u0440\u0438\u0432\u0435\u0442 \u0441 WASM-\u0445\u043e\u0441\u0442\u0430 \u0447\u0435\u0440\u0435\u0437 Reverse Tunnel!/, 8000);
 
         wasmHost.queueCommand('clientlist');
         await wasmHost.waitForLog(/NativeGuest/, 5000);
@@ -782,9 +782,9 @@ async function main() {
         await cliB.waitForLog(/Done loading map\./, 12000);
 
         // 3-way Cyrillic chat broadcast across all 3 WASM peers
-        cliA.queueCommand('chat Привет всем в P2P от A!');
-        await host.waitForLog(/WasmClientA: Привет всем в P2P от A!/, 8000);
-        await cliB.waitForLog(/WasmClientA: Привет всем в P2P от A!/, 8000);
+        cliA.queueCommand('chat \u041f\u0440\u0438\u0432\u0435\u0442 \u0432\u0441\u0435\u043c \u0432 P2P \u043e\u0442 A!');
+        await host.waitForLog(/WasmClientA: \u041f\u0440\u0438\u0432\u0435\u0442 \u0432\u0441\u0435\u043c \u0432 P2P \u043e\u0442 A!/, 8000);
+        await cliB.waitForLog(/WasmClientA: \u041f\u0440\u0438\u0432\u0435\u0442 \u0432\u0441\u0435\u043c \u0432 P2P \u043e\u0442 A!/, 8000);
 
         // Client B disconnects cleanly & reconnects while Client A remains in-game
         cliB.queueCommand('disconnect');
@@ -845,7 +845,7 @@ async function main() {
         await srv.waitForLog(/NET: Client WasmFaultCli \[\d+\]/, 15000);
         await wasmCli.waitForLog(/Done loading map\./, 15000);
 
-        // Отправляем 8 последовательных надёжных сообщений при 10% потерь, 5% дублей и 10% перестановки
+        // Send 8 sequential reliable messages under 10% loss, 5% duplication, and 10% reordering
         const msgCount = 8;
         for (let i = 1; i <= msgCount; i++) {
           wasmCli.queueCommand(`chat FAULT_SEQ_${i}`);

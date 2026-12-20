@@ -1,15 +1,15 @@
-# Политика безопасности
+# Security Policy
 
-## Поддерживаемая ветка
+## Supported Branch
 
-Обновления безопасности и исправления выпускаются для основной ветки `web-master` и актуальных релизных тегов `v*`.
+Security fixes and updates are maintained on the default `web-master` branch and tagged `v*` releases.
 
-## Как сообщить об уязвимости
+## Reporting a Vulnerability
 
-Пожалуйста, не публикуйте детали потенциальной уязвимости в открытых обсуждениях или PR. Свяжитесь с сопровождающими репозитория напрямую через закрытые каналы (GitHub Private Vulnerability Reporting или личный контакт с владельцем репозитория).
+Please do not disclose security vulnerabilities in public pull requests or discussions. Report issues privately via GitHub Private Vulnerability Reporting or by contacting the repository maintainers directly.
 
-## Меры безопасности в архитектуре веб-порта
+## Architecture Security Controls
 
-- **Прокси-мост `d2df-bridge`**: по умолчанию запрещает обращения к loopback и приватным сетям RFC1918 (`--allow-private=false`) для защиты от SSRF. На публичных серверах всегда задавайте `D2DF_BRIDGE_TOKEN` или белый список целей (`--allow-server`).
-- **Тестовый хук браузера (`__d2dfTest`)**: исключается из продакшн-сборки на этапе компиляции (включается только в `dev` или при явном `VITE_ENABLE_TEST_HOOK=1`).
-- **GitHub Actions**: все сторонние actions закреплены по полному SHA коммита (`sha_pinning_required: true`), включены CodeQL, Dependabot, Secret Scanning и Push Protection.
+- **`d2df-bridge` proxy**: blocks loopback and RFC1918 private destinations by default (`--allow-private=false`) to prevent SSRF. Always configure `D2DF_BRIDGE_TOKEN` and/or an explicit `--allow-server` allowlist on public deployments.
+- **Browser test hook (`__d2dfTest`)**: stripped at build time from production bundles (enabled only in `dev` mode or when `VITE_ENABLE_TEST_HOOK=1` is explicitly set).
+- **CI/CD supply chain**: all GitHub Actions are pinned to full 40-character commit SHAs (`sha_pinning_required: true`), with CodeQL, Dependabot, Secret Scanning, and Push Protection enabled.

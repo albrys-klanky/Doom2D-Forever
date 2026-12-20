@@ -5,12 +5,12 @@ import { WebAudioHost } from './webaudio';
 
 describe('Web Runtime Helpers (CP1251 & Console Argument Quoting)', () => {
   it('encodes ASCII and Russian Windows-1251 characters identically to Doom2DF', () => {
-    // "Привет, Ёж!" -> C0..FF + A8 (Ё)
-    const bytes = encodeCp1251('Привет, Ёж!');
+    // Verify Windows-1251 Cyrillic mapping -> 0xC0..0xFF + 0xA8 (U+0401)
+    const bytes = encodeCp1251('\u041f\u0440\u0438\u0432\u0435\u0442, \u0401\u0436!');
     expect(Array.from(bytes)).toEqual([
-      0xcf, 0xf0, 0xe8, 0xe2, 0xe5, 0xf2, // Привет
+      0xcf, 0xf0, 0xe8, 0xe2, 0xe5, 0xf2, // Cyrillic word 1
       0x2c, 0x20,                         // ", "
-      0xa8, 0xe6, 0x21,                   // Ёж!
+      0xa8, 0xe6, 0x21,                   // Cyrillic word 2 (with U+0401)
     ]);
     // Unsupported emoji degrades cleanly to '?' (0x3F)
     expect(Array.from(encodeCp1251('A🚀B'))).toEqual([0x41, 0x3f, 0x3f, 0x42]);

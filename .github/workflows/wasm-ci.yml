@@ -58,7 +58,7 @@ jobs:
       - name: Verify production bundle excludes test hook & has PWA assets
         run: |
           if grep -rq "__d2dfTest" web/dist/assets/; then
-            echo "Ошибка: __d2dfTest попал в продакшн-сборку!" >&2
+            echo "Error: __d2dfTest leaked into production bundle!" >&2
             exit 1
           fi
           test -f web/dist/manifest.webmanifest

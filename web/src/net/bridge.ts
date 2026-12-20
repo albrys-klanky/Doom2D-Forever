@@ -84,13 +84,13 @@ export function isWebTransportSupported(): boolean {
 export function validateBridgeUrl(raw: string): { url: string; transport: BridgeTransportKind } {
   const trimmed = raw.trim();
   if (!trimmed) {
-    throw new Error('Укажите адрес Bridge-сервера (ws://, wss:// или https:// для WebTransport).');
+    throw new Error('Enter a Bridge server URL (ws://, wss://, or https:// for WebTransport).');
   }
   let parsed: URL;
   try {
     parsed = new URL(trimmed);
   } catch {
-    throw new Error('Некорректный URL Bridge-сервера.');
+    throw new Error('Invalid Bridge server URL.');
   }
   if (parsed.protocol === 'ws:' || parsed.protocol === 'wss:') {
     return { url: parsed.toString(), transport: 'websocket' };
@@ -98,16 +98,16 @@ export function validateBridgeUrl(raw: string): { url: string; transport: Bridge
   if (parsed.protocol === 'https:') {
     return { url: parsed.toString(), transport: 'webtransport' };
   }
-  throw new Error('Поддерживаются только протоколы ws://, wss:// или https:// (WebTransport).');
+  throw new Error('Only ws://, wss://, and https:// (WebTransport) protocols are supported.');
 }
 
 export function parseServerAddress(raw: string): { host: string; port: number } {
   const trimmed = raw.trim();
   if (!trimmed) {
-    throw new Error('Укажите адрес нативного сервера (например, play.example.com:25666).');
+    throw new Error('Enter a native server address (e.g., play.example.com:25666).');
   }
   if (trimmed.includes('://') || trimmed.includes('/') || trimmed.includes('@')) {
-    throw new Error('Адрес сервера должен быть в формате host или host:port без протокола.');
+    throw new Error('Server address must be host or host:port without a protocol scheme.');
   }
 
   let host = trimmed;
@@ -117,16 +117,16 @@ export function parseServerAddress(raw: string): { host: string; port: number } 
     host = trimmed.slice(0, lastColon).trim();
     const portStr = trimmed.slice(lastColon + 1).trim();
     if (!/^\d{1,5}$/.test(portStr)) {
-      throw new Error('Некорректный порт сервера.');
+      throw new Error('Invalid server port.');
     }
     port = Number(portStr);
   }
 
   if (!host || host.length > 253 || !/^[a-zA-Z0-9._-]+$/.test(host)) {
-    throw new Error('Некорректное имя хоста или IP-адрес сервера.');
+    throw new Error('Invalid server hostname or IP address.');
   }
   if (!Number.isInteger(port) || port < 1 || port > 65535) {
-    throw new Error('Порт сервера должен быть в диапазоне 1–65535.');
+    throw new Error('Server port must be in range 1-65535.');
   }
   return { host, port };
 }
@@ -135,7 +135,7 @@ export function parseCertHashHex(raw: string): Uint8Array | null {
   const clean = raw.replace(/[:\s-]/g, '').trim().toLowerCase();
   if (!clean) return null;
   if (!/^[0-9a-f]{64}$/.test(clean)) {
-    throw new Error('SHA-256 отпечаток сертификата WebTransport должен содержать 64 hex-символа.');
+    throw new Error('WebTransport certificate SHA-256 fingerprint must be 64 hex characters.');
   }
   const out = new Uint8Array(32);
   for (let i = 0; i < 32; i++) {
@@ -228,7 +228,7 @@ export class BridgeClient {
   private tunnelId = '';
   private publicPort = 0;
   private gamePort = DEFAULT_GAME_PORT;
-  private statusMessage = 'Мост не подключён';
+  private statusMessage = 'Bridge disconnected';
   private txPackets = 0;
   private rxPackets = 0;
   private nativePeers = new Map<string, BridgePeerInfo>();
@@ -287,7 +287,7 @@ export class BridgeClient {
     this.mode = 'proxy';
     this.bridgeUrl = url;
     this.targetDisplay = `${opts.targetHost}:${opts.targetPort}`;
-    this.statusMessage = `Подключение к Bridge (${kind === 'webtransport' ? 'HTTP/3 WebTransport' : 'WebSocket'})...`;
+    this.statusMessage = `Connecting to Bridge (${kind === 'webtransport' ? 'HTTP/3 WebTransport' : 'WebSocket'})...`;
     this.emitState();
 
     const connId = ++this.nextConnectionId;
@@ -297,7 +297,7 @@ export class BridgeClient {
       const transport = await this.openTransport(url, kind, certHash, connId);
       if (this.activeConnectionId !== connId) {
         transport.close();
-        throw new Error('Подключение к Bridge было отменено.');
+        throw new Error('Bridge connection was cancelled.');
       }
       this.transport = transport;
       const reply = await this.sendControlAndWait(
@@ -313,14 +313,14 @@ export class BridgeClient {
       const vip = reply.virtual_ip || '10.201.0.1';
       const vipBe = ipv4ToBe(vip);
       if (vipBe === null) {
-        throw new Error(`Bridge вернул некорректный виртуальный IP: ${vip}`);
+        throw new Error(`Bridge returned an invalid virtual IP: ${vip}`);
       }
 
       this.connected = true;
       this.virtualIp = vip;
       this.virtualIpBe = vipBe;
       this.resolvedTarget = reply.resolved_target || this.targetDisplay;
-      this.statusMessage = `Прокси активен: ${vip} ↔ ${this.resolvedTarget}`;
+      this.statusMessage = `Proxy active: ${vip} <-> ${this.resolvedTarget}`;
       this.installRouterHook();
       this.startKeepAlivePing();
       this.emitState();
@@ -353,7 +353,7 @@ export class BridgeClient {
     this.mode = 'tunnel';
     this.bridgeUrl = url;
     this.gamePort = gamePort;
-    this.statusMessage = 'Открытие обратного UDP-туннеля на Bridge...';
+    this.statusMessage = 'Opening reverse UDP tunnel on Bridge...';
     this.emitState();
 
     const connId = ++this.nextConnectionId;
@@ -363,7 +363,7 @@ export class BridgeClient {
       const transport = await this.openTransport(url, kind, certHash, connId);
       if (this.activeConnectionId !== connId) {
         transport.close();
-        throw new Error('Подключение к Bridge было отменено.');
+        throw new Error('Bridge connection was cancelled.');
       }
       this.transport = transport;
       const reply = await this.sendControlAndWait(
@@ -379,7 +379,7 @@ export class BridgeClient {
       this.tunnelId = reply.tunnel_id || 'T000001';
       this.publicPort = reply.public_port ?? 0;
       this.gamePort = reply.game_port ?? gamePort;
-      this.statusMessage = `Обратный туннель открыт: UDP порт ${this.publicPort} → локальный ${this.gamePort}`;
+      this.statusMessage = `Reverse tunnel open: UDP port ${this.publicPort} -> local ${this.gamePort}`;
       this.installRouterHook();
       this.startKeepAlivePing();
       this.emitState();
@@ -406,7 +406,7 @@ export class BridgeClient {
       const reject = this.pendingOpenReject;
       this.pendingOpenResolve = null;
       this.pendingOpenReject = null;
-      reject(new Error('Соединение с Bridge закрыто.'));
+      reject(new Error('Bridge connection closed.'));
     }
 
     this.router.setBridgeHandler(null);
@@ -432,7 +432,7 @@ export class BridgeClient {
     this.txPackets = 0;
     this.rxPackets = 0;
     this.nativePeers.clear();
-    this.statusMessage = 'Мост не подключён';
+    this.statusMessage = 'Bridge disconnected';
     this.emitState();
   }
 
@@ -495,7 +495,7 @@ export class BridgeClient {
     }
 
     if (msg.type === 'error') {
-      const errText = msg.message || `Ошибка Bridge (${msg.code || 'unknown'})`;
+      const errText = msg.message || `Bridge error (${msg.code || 'unknown'})`;
       if (this.pendingOpenReject) {
         const reject = this.pendingOpenReject;
         this.pendingOpenResolve = null;
@@ -553,7 +553,7 @@ export class BridgeClient {
   ): Promise<ServerControlMsg> {
     return new Promise((resolve, reject) => {
       if (!this.transport) {
-        reject(new Error('Транспорт Bridge не открыт.'));
+        reject(new Error('Bridge transport is not open.'));
         return;
       }
 
@@ -561,14 +561,14 @@ export class BridgeClient {
         if (this.pendingOpenReject) {
           this.pendingOpenResolve = null;
           this.pendingOpenReject = null;
-          reject(new Error('Тайм-аут ответа от Bridge-сервера.'));
+          reject(new Error('Timed out waiting for Bridge server response.'));
         }
       }, 10_000);
 
       this.pendingOpenResolve = (msg) => {
         clearTimeout(timer);
         if (msg.type !== expectedType) {
-          reject(new Error(`Неожиданный ответ Bridge: ${msg.type}`));
+          reject(new Error(`Unexpected Bridge response: ${msg.type}`));
         } else {
           resolve(msg);
         }
@@ -607,7 +607,7 @@ export class BridgeClient {
           } catch {
             // Ignore
           }
-          reject(new Error('Тайм-аут подключения к WebSocket Bridge.'));
+          reject(new Error('WebSocket Bridge connection timed out.'));
         }
       }, 8000);
 
@@ -649,16 +649,16 @@ export class BridgeClient {
       ws.onerror = () => {
         if (!opened) {
           clearTimeout(timer);
-          reject(new Error(`Не удалось подключиться к Bridge (${url}).`));
+          reject(new Error(`Failed to connect to Bridge (${url}).`));
         }
       };
 
       ws.onclose = () => {
         if (!opened) {
           clearTimeout(timer);
-          reject(new Error('Bridge закрыл WebSocket до завершения рукопожатия.'));
+          reject(new Error('Bridge closed WebSocket before handshake completed.'));
         } else {
-          this.handleTransportClosed(connId, 'Соединение с Bridge-сервером разорвано.');
+          this.handleTransportClosed(connId, 'Connection to Bridge server lost.');
         }
       };
     });
@@ -671,7 +671,7 @@ export class BridgeClient {
   ): Promise<TransportHandle> {
     if (!isWebTransportSupported()) {
       throw new Error(
-        'Ваш браузер не поддерживает HTTP/3 WebTransport. Используйте WebSocket-адрес (wss:// или ws://).'
+        'Your browser does not support HTTP/3 WebTransport. Use a WebSocket URL (wss:// or ws://).'
       );
     }
 
@@ -699,7 +699,7 @@ export class BridgeClient {
         }
         reject(
           new Error(
-            'Тайм-аут подключения к HTTP/3 WebTransport Bridge (возможно, заблокирован UDP/QUIC).'
+            'HTTP/3 WebTransport Bridge connection timed out (UDP/QUIC may be blocked).'
           )
         );
       }, 8000);
@@ -769,8 +769,8 @@ export class BridgeClient {
     })();
 
     void wt.closed.then(
-      () => this.handleTransportClosed(connId, 'WebTransport-соединение с Bridge закрыто.'),
-      () => this.handleTransportClosed(connId, 'WebTransport-соединение с Bridge разорвано.')
+      () => this.handleTransportClosed(connId, 'WebTransport Bridge connection closed.'),
+      () => this.handleTransportClosed(connId, 'WebTransport Bridge connection lost.')
     );
 
     return {
@@ -789,7 +789,7 @@ export class BridgeClient {
         if (typeof maxDg === 'number' && maxDg > 0 && frame.byteLength > maxDg) {
           if (!warnedMtu) {
             warnedMtu = true;
-            const msg = `Пакет ENet (${frame.byteLength} Б) превышает лимит QUIC-датаграмм WebTransport (${maxDg} Б); используйте WebSocket (wss://) при потерях пакетов.`;
+            const msg = `ENet packet (${frame.byteLength} B) exceeds WebTransport QUIC datagram limit (${maxDg} B); use WebSocket (wss://) if packet loss occurs.`;
             console.warn('[Bridge/WT]', msg);
             this.cb.onError?.(msg);
           }
@@ -800,7 +800,7 @@ export class BridgeClient {
             warnedWriteErr = true;
             const detail = err instanceof Error ? err.message : String(err);
             console.warn('[Bridge/WT] datagram write error:', detail);
-            this.cb.onError?.(`Ошибка отправки датаграммы WebTransport: ${detail}`);
+            this.cb.onError?.(`WebTransport datagram send error: ${detail}`);
           }
         });
       },

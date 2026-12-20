@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# Упаковывает релизный архив Doom 2D Forever Web:
-#   - статические веб-ресурсы (web/dist: HTML, JS, CSS, Service Worker, Doom2DF.wasm, DF-Assets)
-#   - скомпилированный прокси-бинарник d2df-bridge (WebSocket/WebTransport <-> UDP)
-#   - конфигурации разворачивания (Caddyfile, docker-compose.yml, systemd unit, signaling-server.mjs)
-#   - инструкцию README-DEPLOY.md и лицензию COPYING
-# Формирует детерминированный tar.gz и файл контрольных сумм SHA256SUMS.
+# Packages the deterministic Doom 2D Forever Web release archive:
+#   - Static web assets (web/dist: HTML, JS, CSS, Service Worker, Doom2DF.wasm, DF-Assets)
+#   - Compiled d2df-bridge proxy binary (WebSocket/WebTransport <-> UDP)
+#   - Deployment configs (Caddyfile, docker-compose.yml, systemd unit, signaling-server.mjs)
+#   - Deployment guide (README-DEPLOY.md) and GPLv3 license (COPYING)
+# Produces a reproducible tar.gz archive and SHA256SUMS checksum file.
 
 set -euo pipefail
 
@@ -16,12 +16,12 @@ BRIDGE_BIN="${BRIDGE_BIN:-bridge/target/release/d2df-bridge}"
 SOURCE_DATE_EPOCH="${SOURCE_DATE_EPOCH:-$(git log -1 --format=%ct 2>/dev/null || date +%s)}"
 
 if [[ ! -d "${WEB_DIST}" || ! -f "${WEB_DIST}/index.html" ]]; then
-  echo "Ошибка: каталог веб-сборки '${WEB_DIST}' не найден или не содержит index.html" >&2
+  echo "Error: web build directory '${WEB_DIST}' not found or missing index.html" >&2
   exit 1
 fi
 
 if [[ ! -x "${BRIDGE_BIN}" ]]; then
-  echo "Ошибка: бинарник прокси '${BRIDGE_BIN}' не найден или не является исполняемым" >&2
+  echo "Error: proxy binary '${BRIDGE_BIN}' not found or not executable" >&2
   exit 1
 fi
 
@@ -58,5 +58,5 @@ tar -C "${STAGE_DIR}" \
   sha256sum "${PKG_NAME}.tar.gz" > SHA256SUMS
 )
 
-echo "Релизный пакет создан: ${ARCHIVE_PATH}"
+echo "Release archive created: ${ARCHIVE_PATH}"
 cat "${OUT_DIR}/SHA256SUMS"
