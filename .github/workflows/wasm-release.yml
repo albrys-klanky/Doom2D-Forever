@@ -87,13 +87,25 @@ jobs:
           sudo apt-get install -y -qq --no-install-recommends \
             libenet7 libenet-dev fp-compiler fp-units-rtl fp-units-base fp-units-fcl fp-units-gfx fp-utils \
             libsdl2-dev libgl1-mesa-dev libgl1-mesa-dri xvfb
-      - name: Install web dependencies & Chromium for visual tests
+      - name: Install web dependencies & run web tests, typecheck, and audit
         run: |
           npm --prefix web ci
-          if ! command -v google-chrome >/dev/null 2>&1 && ! command -v chromium >/dev/null 2>&1 && ! command -v chromium-browser >/dev/null 2>&1; then
-            npx --yes playwright install chromium
-            sudo npx --yes playwright install-deps chromium
+          npm --prefix web test
+          npm --prefix web run typecheck:tests
+          npm --prefix web audit --omit=dev --audit-level=moderate
+      - name: Ensure Chromium/Chrome binary is available for visual tests
+        run: |
+          CHROME_PATH="$(command -v google-chrome || command -v google-chrome-stable || command -v chromium || command -v chromium-browser || true)"
+          if [[ -z "${CHROME_PATH}" ]]; then
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq --no-install-recommends chromium-browser || sudo apt-get install -y -qq --no-install-recommends chromium
+            CHROME_PATH="$(command -v chromium-browser || command -v chromium || true)"
           fi
+          if [[ -z "${CHROME_PATH}" ]]; then
+            echo "Error: no Chrome or Chromium binary available after apt installation" >&2
+            exit 1
+          fi
+          echo "CHROME_BIN=${CHROME_PATH}" >> "$GITHUB_ENV"
       - name: Build Native OpenGL reference binary
         run: make -f Makefile.wasm native-opengl
       - name: Run Singleplayer Equivalence Suite (SP1-SP5)

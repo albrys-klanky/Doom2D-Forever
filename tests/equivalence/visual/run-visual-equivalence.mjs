@@ -51,14 +51,44 @@ const MIME_TYPES = {
   '.txt': 'text/plain; charset=utf-8',
 };
 
+function findPlaywrightCachedChrome() {
+  const cacheRoots = [
+    process.env.PLAYWRIGHT_BROWSERS_PATH,
+    path.join(os.homedir(), '.cache', 'ms-playwright'),
+    '/ms-playwright',
+  ].filter(Boolean);
+  const found = [];
+  for (const root of cacheRoots) {
+    if (!fs.existsSync(root)) continue;
+    let entries = [];
+    try {
+      entries = fs.readdirSync(root).sort().reverse();
+    } catch {
+      continue;
+    }
+    for (const entry of entries) {
+      if (entry.startsWith('chromium-')) {
+        found.push(path.join(root, entry, 'chrome-linux', 'chrome'));
+        found.push(path.join(root, entry, 'chrome-linux64', 'chrome'));
+      } else if (entry.startsWith('chromium_headless_shell-') || entry.startsWith('chrome-headless-shell')) {
+        found.push(path.join(root, entry, 'chrome-linux', 'headless_shell'));
+        found.push(path.join(root, entry, 'chrome-linux64', 'chrome-headless-shell'));
+        found.push(path.join(root, entry, 'chrome-headless-shell'));
+      }
+    }
+  }
+  return found;
+}
+
 function findChromeBinary() {
   const candidates = [
     process.env.CHROME_BIN,
-    '/ms-playwright/chrome-headless-shell-linux64/chrome-headless-shell',
-    '/usr/bin/chromium',
-    '/usr/bin/chromium-browser',
     '/usr/bin/google-chrome',
     '/usr/bin/google-chrome-stable',
+    '/usr/bin/chromium',
+    '/usr/bin/chromium-browser',
+    '/ms-playwright/chrome-headless-shell-linux64/chrome-headless-shell',
+    ...findPlaywrightCachedChrome(),
   ].filter(Boolean);
   for (const c of candidates) {
     if (fs.existsSync(c)) return c;
