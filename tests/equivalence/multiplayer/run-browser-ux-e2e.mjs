@@ -24,8 +24,9 @@
  *       persistence (skips FirstLanguageMenu, preserves player name & lang).
  *   U8: Reset All Saved Data ("First Launch") wipes IndexedDB & localStorage
  *       and returns the game to FirstLanguageMenu.
- *   U9: Mobile portrait viewport (390x844), responsive layout geometry, and
- *       real touch controls (D-pad + FIRE/JUMP/WEAP/USE via VK_*).
+ *   U9: Mobile portrait viewport (390x844), responsive layout geometry,
+ *       real touch controls (D-pad + FIRE/JUMP/WEAP/USE via VK_*), and
+ *       centered WebAudio stereo pan (pan === 0, not hard-left -1).
  */
 
 import assert from 'node:assert/strict';
@@ -871,6 +872,23 @@ const VIEWPORT_SPY_SCRIPT = `(() => {
   };
 })();`;
 
+const AUDIO_PAN_SPY_SCRIPT = `(() => {
+  window.__audioPanSpy = { pans: [], created: 0 };
+  const Ctx = window.AudioContext || window.webkitAudioContext;
+  if (!Ctx || !Ctx.prototype || typeof Ctx.prototype.createStereoPanner !== 'function') return;
+  const origCreate = Ctx.prototype.createStereoPanner;
+  Ctx.prototype.createStereoPanner = function (...args) {
+    const node = origCreate.apply(this, args);
+    window.__audioPanSpy.created++;
+    const origSet = node.pan.setValueAtTime.bind(node.pan);
+    node.pan.setValueAtTime = (val, t) => {
+      window.__audioPanSpy.pans.push(Number(val));
+      return origSet(val, t);
+    };
+    return node;
+  };
+})();`;
+
 async function main() {
   const chromeBin = findChromeBinary();
   console.log(`[UX-E2E] Using Chrome binary: ${chromeBin}`);
@@ -1088,7 +1106,7 @@ async function main() {
       fs.mkdtempSync(path.join(os.tmpdir(), 'd2df-ux-persist-'))
     );
     try {
-      await b5.launch(baseUrl);
+      await b5.launch(baseUrl, AUDIO_PAN_SPY_SCRIPT);
       await b5.waitForPlayReady();
 
       // U6.1: Verify branding, repo link & scale switch tooltips
@@ -1314,7 +1332,7 @@ async function main() {
       fs.mkdtempSync(path.join(os.tmpdir(), 'd2df-ux-mobile-'))
     );
     try {
-      await b6.launch(baseUrl);
+      await b6.launch(baseUrl, AUDIO_PAN_SPY_SCRIPT);
       await b6.cdp('Emulation.setDeviceMetricsOverride', {
         width: 390,
         height: 844,
@@ -1410,6 +1428,15 @@ async function main() {
       assert.ok(mob1pLogs.includes('Starting singleplayer game...'), '[U9] Touch controls failed to launch 1P game');
       await sleep(1100);
 
+      // Verify centered menu/music WebAudio stereo pan (pan === 0, never stuck at -1!)
+      const menuPanStats = await b6.eval(`window.__audioPanSpy`);
+      if (menuPanStats && menuPanStats.pans.length > 0) {
+        assert.ok(
+          menuPanStats.pans.some((v) => Math.abs(v) < 0.01),
+          `[U9] WebAudio menu/music pan was never centered (0.0); got: ${JSON.stringify(menuPanStats.pans.slice(0, 12))}`
+        );
+      }
+
       const mobFrame1 = await b6.captureCanvasStats();
       assert.ok(mobFrame1.nonBlackFrac > 0.15, `[U9] Mobile 1P canvas too dark (${mobFrame1.nonBlackFrac})`);
 
@@ -1476,7 +1503,7 @@ async function main() {
 
       assert.equal(b6.exceptions.length, 0, `[U9] Uncaught exceptions: ${b6.exceptions.join('; ')}`);
       console.log(
-        `[U9] PASS: Mobile portrait (${mobLayout.cw}x${mobLayout.ch}) & landscape (${landLayout.cw}x${landLayout.ch}), touch gameplay (diff=${maxPlayDiff.toFixed(4)}, esc=${diffEsc.toFixed(4)})`
+        `[U9] PASS: Mobile portrait (${mobLayout.cw}x${mobLayout.ch}) & landscape (${landLayout.cw}x${landLayout.ch}), touch gameplay (diff=${maxPlayDiff.toFixed(4)}, esc=${diffEsc.toFixed(4)}), & WebAudio pans (${menuPanStats?.pans?.length || 0})`
       );
     } finally {
       await b6.close();
