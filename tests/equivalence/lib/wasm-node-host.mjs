@@ -14,7 +14,6 @@ const ERRNO_EXIST = 20;
 const ERRNO_INVAL = 28;
 const ERRNO_ISDIR = 31;
 const ERRNO_NOENT = 44;
-const ERRNO_NOSYS = 52;
 const ERRNO_NOTDIR = 54;
 const ERRNO_NOTEMPTY = 55;
 
@@ -367,7 +366,7 @@ class NodeWasiFs {
         if (!entry || entry.type !== 'file') return ERRNO_BADF;
         const off = Number(offsetBig);
         const st = fs.fstatSync(entry.hostFd);
-        let next = entry.pos;
+        let next;
         if (whence === 0) next = off;
         else if (whence === 1) next = entry.pos + off;
         else if (whence === 2) next = st.size + off;
@@ -436,23 +435,26 @@ class NodeWasiFs {
         const wantExcl = (oflags & OFLAGS_EXCL) !== 0;
         const wantTrunc = (oflags & OFLAGS_TRUNC) !== 0;
 
-        if (fs.existsSync(resolved.abs)) {
-          const st = fs.statSync(resolved.abs);
-          if (st.isDirectory()) {
+        if (wantDir) {
+          try {
+            const st = fs.statSync(resolved.abs);
+            if (!st.isDirectory()) return ERRNO_NOTDIR;
             if (wantCreat && wantExcl) return ERRNO_EXIST;
             const fd = this.nextFd++;
             this.fds.set(fd, { type: 'dir', rel: resolved.rel, abs: resolved.abs });
             dv().setUint32(openedFdPtr, fd, true);
             return ERRNO_SUCCESS;
+          } catch (err) {
+            return mapFsErr(err);
           }
-          if (wantDir) return ERRNO_NOTDIR;
-          if (wantCreat && wantExcl) return ERRNO_EXIST;
-        } else {
-          if (!wantCreat || wantDir) return ERRNO_NOENT;
+        }
+
+        if (wantCreat) {
           fs.mkdirSync(path.dirname(resolved.abs), { recursive: true });
         }
 
         // Derive POSIX open flags strictly from requested WASI rights (fd_read=1<<1, fd_write=1<<6).
+        // Open atomically without an existsSync pre-check to avoid TOCTOU filesystem races.
         const rights = BigInt(rBase);
         const wantRead = (rights & (1n << 1n)) !== 0n;
         const wantWrite = (rights & (1n << 6n)) !== 0n || wantCreat || wantTrunc;
@@ -463,12 +465,28 @@ class NodeWasiFs {
         if (wantExcl && wantCreat) flags |= fs.constants.O_EXCL;
         if (wantTrunc) flags |= fs.constants.O_TRUNC;
         try {
-          const hostFd = fs.openSync(resolved.abs, flags, 0o666);
+          const hostFd = fs.openSync(resolved.abs, flags, 0o600);
+          const st = fs.fstatSync(hostFd);
+          if (st.isDirectory()) {
+            fs.closeSync(hostFd);
+            if (wantCreat && wantExcl) return ERRNO_EXIST;
+            const fd = this.nextFd++;
+            this.fds.set(fd, { type: 'dir', rel: resolved.rel, abs: resolved.abs });
+            dv().setUint32(openedFdPtr, fd, true);
+            return ERRNO_SUCCESS;
+          }
           const fd = this.nextFd++;
           this.fds.set(fd, { type: 'file', rel: resolved.rel, abs: resolved.abs, hostFd, pos: 0 });
           dv().setUint32(openedFdPtr, fd, true);
           return ERRNO_SUCCESS;
         } catch (err) {
+          if (err && err.code === 'EISDIR') {
+            if (wantCreat && wantExcl) return ERRNO_EXIST;
+            const fd = this.nextFd++;
+            this.fds.set(fd, { type: 'dir', rel: resolved.rel, abs: resolved.abs });
+            dv().setUint32(openedFdPtr, fd, true);
+            return ERRNO_SUCCESS;
+          }
           return mapFsErr(err);
         }
       },

@@ -44,7 +44,7 @@ sudo systemctl enable --now d2df-bridge
 
 ## 3. Serve Static Web Assets (`web/`)
 
-Copy `web/` to your web server root (for example `/srv/www`) and configure Caddy using `deploy/Caddyfile` (or an equivalent nginx configuration).
+Copy `web/` to your web server root (for example `/srv/www`) and configure Caddy using `deploy/Caddyfile` (or an equivalent nginx configuration). For bare-metal systemd deployments, update the `reverse_proxy` upstreams in `deploy/Caddyfile` from Docker service names (`bridge:8788`, `signaling:8787`) to `127.0.0.1:8788` and `127.0.0.1:8787`. Note that `deploy/docker-compose.yml` is included as a reference configuration for building and running from a repository checkout.
 
 Security recommendations:
 - Keep `D2DF_BRIDGE_ALLOW_PRIVATE=false` on public hosts (SSRF protection).

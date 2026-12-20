@@ -100,7 +100,18 @@ export class NetworkLobbyController {
     const sigParam = params.get('sig');
     if (sigParam) {
       try {
-        this.signalingUrl = validateSignalingUrl(sigParam);
+        // Only auto-apply same-origin signaling URLs from untrusted invite links to prevent
+        // client-side request forgery; custom remote signaling servers must be entered explicitly.
+        const candidate = new URL(validateSignalingUrl(sigParam));
+        const expectedProto = window.location.protocol === 'https:' ? 'wss:' : candidate.protocol;
+        if (
+          candidate.host === window.location.host &&
+          candidate.protocol === expectedProto &&
+          /^\/[A-Za-z0-9/_-]*$/.test(candidate.pathname)
+        ) {
+          const safePath = candidate.pathname.replace(/[^A-Za-z0-9/_-]/g, '');
+          this.signalingUrl = `${expectedProto}//${window.location.host}${safePath}`;
+        }
       } catch {
         // Ignore invalid untrusted URL parameter
       }

@@ -67,8 +67,8 @@ jobs:
           test -f web/dist/pwa-512x512.png
           test -f web/dist/pwa-maskable-512x512.png
           test -f web/dist/apple-touch-icon.png
-      - name: Audit runtime dependencies
-        run: npm --prefix web audit --omit=dev
+      - name: Audit web dependencies
+        run: npm --prefix web audit --audit-level=moderate
 
   native-regression:
     name: Native Linux x86_64 Regression & Upstream IdPool Test
