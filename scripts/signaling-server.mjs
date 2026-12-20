@@ -351,7 +351,7 @@ export function createSignalingServer() {
       return;
     }
     res.writeHead(426, { 'Content-Type': 'text/plain; charset=utf-8' });
-    res.end('Doom 2D Forever WebRTC Signaling Server (WebSocket Upgrade Required)\n');
+    res.end('Web-Doom2D-Forever WebRTC Signaling Server (WebSocket Upgrade Required)\n');
   });
 
   server.on('upgrade', (req, socket, head) => {

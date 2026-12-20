@@ -151,6 +151,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ steps.meta.outputs.version }}
+          REPO: ${{ github.repository }}
         run: |
           cat <<NOTES > dist-release/RELEASE_NOTES.md
           ## Web-Doom2D-Forever ${VERSION}
@@ -164,7 +165,7 @@ jobs:
           ### Integrity & Provenance Verification
           \`\`\`bash
           sha256sum -c SHA256SUMS
-          gh attestation verify web-doom2d-forever-${VERSION}-linux-x86_64.tar.gz -R albrys-klanky/Web-Doom2D-Forever
+          gh attestation verify web-doom2d-forever-${VERSION}-linux-x86_64.tar.gz -R "${REPO}"
           \`\`\`
 
           See \`README-DEPLOY.md\` inside the archive for full deployment instructions.

@@ -18,7 +18,7 @@ sha256sum -c SHA256SUMS
 Verify the GitHub SLSA build provenance attestation:
 
 ```bash
-gh attestation verify web-doom2d-forever-*.tar.gz -R albrys-klanky/Web-Doom2D-Forever
+gh attestation verify web-doom2d-forever-<version>-linux-x86_64.tar.gz -R albrys-klanky/Web-Doom2D-Forever
 ```
 
 ## 2. Run `d2df-bridge` via systemd
