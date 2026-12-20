@@ -1,4 +1,4 @@
-# Deploying the Doom 2D Forever Web Release Package
+# Deploying the Web-Doom2D-Forever Release Package
 
 This release archive bundles everything needed to host the Doom 2D Forever web frontend and its crossplay bridge proxy:
 
@@ -18,7 +18,7 @@ sha256sum -c SHA256SUMS
 Verify the GitHub SLSA build provenance attestation:
 
 ```bash
-gh attestation verify doom2d-forever-web-*.tar.gz -R albrys-klanky/Doom2D-Forever
+gh attestation verify web-doom2d-forever-*.tar.gz -R albrys-klanky/Web-Doom2D-Forever
 ```
 
 ## 2. Run `d2df-bridge` via systemd

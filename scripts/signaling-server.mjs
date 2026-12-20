@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Doom 2D Forever Web — Optional Zero-Dependency WebSocket Signaling Server
+ * Web-Doom2D-Forever — Optional Zero-Dependency WebSocket Signaling Server
  *
  * Lightweight RFC 6455 WebSocket room signaling relay for Stage 2 browser-to-browser
  * WebRTC P2P multiplayer. Relays ONLY SDP offers/answers and ICE candidates; game
