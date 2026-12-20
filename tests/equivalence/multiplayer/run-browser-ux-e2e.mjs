@@ -244,6 +244,7 @@ async function startMockMasterUdpServer() {
   let receivedGet = false;
   let repliedList = false;
   let clientOutgoingPeerId = 0;
+  const serverSessionId = 1;
   const chanSeq = new Map();
   const nextChanSeq = (ch) => {
     const n = (chanSeq.get(ch) || 0) + 1;
@@ -294,7 +295,7 @@ async function startMockMasterUdpServer() {
 
         const resp = Buffer.alloc(4 + 4 + 40);
         // Header: peerID = client's outgoingPeerID, sentTime flag set
-        resp.writeUInt16BE(clientOutgoingPeerId | 0x8000, 0);
+        resp.writeUInt16BE(clientOutgoingPeerId | (serverSessionId << 12) | 0x8000, 0);
         resp.writeUInt16BE(0, 2);
         // Command: VERIFY_CONNECT (3 | ACKNOWLEDGE_BIT 0x80)
         resp[4] = 0x83;
@@ -302,8 +303,8 @@ async function startMockMasterUdpServer() {
         resp.writeUInt16BE(nextChanSeq(0xff), 6);
         // Body (40 bytes matching ENetProtocolVerifyConnect)
         resp.writeUInt16BE(0, 8); // outgoingPeerID assigned by server
-        resp[10] = 0xff; // incomingSessionID
-        resp[11] = 0xff; // outgoingSessionID
+        resp[10] = serverSessionId; // incomingSessionID
+        resp[11] = serverSessionId; // outgoingSessionID
         resp.writeUInt32BE(mtu || 1400, 12);
         resp.writeUInt32BE(windowSize || 32768, 16);
         resp.writeUInt32BE(channelCount || 2, 20);
@@ -313,6 +314,7 @@ async function startMockMasterUdpServer() {
         resp.writeUInt32BE(2, 36);
         resp.writeUInt32BE(2, 40);
         resp.writeUInt32BE(connectId, 44);
+        console.log(`[MockMaster] CONNECT peer=${clientOutgoingPeerId} cid=0x${connectId.toString(16)}`);
         sock.send(resp, rinfo.port, rinfo.address);
       } else if (cmdType === 6 && off + 2 <= msg.length) {
         // ENet SEND_RELIABLE
@@ -325,8 +327,8 @@ async function startMockMasterUdpServer() {
           receivedGet = true;
           const payload = buildMasterListPayload();
           const pkt = Buffer.alloc(4 + 8 + 6 + payload.length);
-          // Client peer ID with sentTime flag
-          pkt.writeUInt16BE(clientOutgoingPeerId | 0x8000, 0);
+          // Client peer ID + negotiated session ID + sentTime flag
+          pkt.writeUInt16BE(clientOutgoingPeerId | (serverSessionId << 12) | 0x8000, 0);
           pkt.writeUInt16BE(0, 2);
           // ACKNOWLEDGE (1) for client's SEND_RELIABLE
           pkt[4] = 1;
@@ -340,13 +342,14 @@ async function startMockMasterUdpServer() {
           pkt.writeUInt16BE(nextChanSeq(chan), 14);
           pkt.writeUInt16BE(payload.length, 16);
           payload.copy(pkt, 18);
+          console.log(`[MockMaster] GET chan=${chan} rseq=${reliableSeq} -> replying ${payload.length}B`);
           sock.send(pkt, rinfo.port, rinfo.address);
           repliedList = true;
         }
       } else if (cmdType === 5) {
         // ENet PING: reply with ACKNOWLEDGE so connection stays alive
         const ack = Buffer.alloc(12);
-        ack.writeUInt16BE(clientOutgoingPeerId | 0x8000, 0);
+        ack.writeUInt16BE(clientOutgoingPeerId | (serverSessionId << 12) | 0x8000, 0);
         ack.writeUInt16BE(0, 2);
         ack[4] = 1;
         ack[5] = chan;
@@ -355,6 +358,7 @@ async function startMockMasterUdpServer() {
         ack.writeUInt16BE(sentTime, 10);
         sock.send(ack, rinfo.port, rinfo.address);
       } else {
+        console.log(`[MockMaster] unhandled cmd=0x${cmd.toString(16)} type=${cmdType} len=${msg.length} off=${off}`);
         break;
       }
     }
