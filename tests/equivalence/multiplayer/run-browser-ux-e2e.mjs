@@ -244,7 +244,12 @@ async function startMockMasterUdpServer() {
   let receivedGet = false;
   let repliedList = false;
   let clientOutgoingPeerId = 0;
-  let serverSeq = 1;
+  const chanSeq = new Map();
+  const nextChanSeq = (ch) => {
+    const n = (chanSeq.get(ch) || 0) + 1;
+    chanSeq.set(ch, n);
+    return n;
+  };
 
   sock.on('message', (msg, rinfo) => {
     if (msg.length < 4) return;
@@ -260,6 +265,23 @@ async function startMockMasterUdpServer() {
       const reliableSeq = msg.readUInt16BE(off + 2);
       off += 4;
 
+      if (cmdType === 1 && off + 4 <= msg.length) {
+        // ENet ACKNOWLEDGE bundled ahead of SEND_RELIABLE/other commands
+        off += 4;
+        continue;
+      }
+      if (cmdType === 4 && off + 4 <= msg.length) {
+        off += 4;
+        continue;
+      }
+      if (cmdType === 10 && off + 8 <= msg.length) {
+        off += 8;
+        continue;
+      }
+      if (cmdType === 11 && off + 12 <= msg.length) {
+        off += 12;
+        continue;
+      }
       if (cmdType === 2 && off + 44 <= msg.length) {
         // ENet CONNECT (48 bytes command total: 4 header + 44 body)
         const outgoingPeerId = msg.readUInt16BE(off);
@@ -277,7 +299,7 @@ async function startMockMasterUdpServer() {
         // Command: VERIFY_CONNECT (3 | ACKNOWLEDGE_BIT 0x80)
         resp[4] = 0x83;
         resp[5] = 0xff;
-        resp.writeUInt16BE(serverSeq++, 6);
+        resp.writeUInt16BE(nextChanSeq(0xff), 6);
         // Body (40 bytes matching ENetProtocolVerifyConnect)
         resp.writeUInt16BE(0, 8); // outgoingPeerID assigned by server
         resp[10] = 0xff; // incomingSessionID
@@ -315,7 +337,7 @@ async function startMockMasterUdpServer() {
           // SEND_RELIABLE (6 | ACKNOWLEDGE_BIT 0x80)
           pkt[12] = 0x86;
           pkt[13] = chan;
-          pkt.writeUInt16BE(serverSeq++, 14);
+          pkt.writeUInt16BE(nextChanSeq(chan), 14);
           pkt.writeUInt16BE(payload.length, 16);
           payload.copy(pkt, 18);
           sock.send(pkt, rinfo.port, rinfo.address);
