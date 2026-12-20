@@ -669,10 +669,11 @@ class UxBrowser {
     const img = decodePng(Buffer.from(shot.data, 'base64'));
     let nonBlack = 0;
     const total = img.width * img.height;
-    for (let i = 0; i < img.data.length; i += 4) {
-      if (img.data[i] > 10 || img.data[i + 1] > 10 || img.data[i + 2] > 10) nonBlack++;
+    const rgb = img.rgb;
+    for (let i = 0; i < rgb.length; i += 3) {
+      if (rgb[i] > 10 || rgb[i + 1] > 10 || rgb[i + 2] > 10) nonBlack++;
     }
-    return { width: img.width, height: img.height, nonBlackFrac: nonBlack / total, data: img.data };
+    return { width: img.width, height: img.height, nonBlackFrac: nonBlack / total, data: rgb };
   }
 
   async bootEngineToMainMenu() {
@@ -720,7 +721,7 @@ function diffRatio(a, b) {
   const n = Math.min(a.length, b.length);
   let changed = 0;
   let total = 0;
-  for (let i = 0; i < n; i += 4) {
+  for (let i = 0; i < n; i += 3) {
     total++;
     if (
       Math.abs(a[i] - b[i]) > 12 ||
@@ -812,7 +813,7 @@ async function main() {
         deviceScaleFactor: 1,
         mobile: false,
       });
-      const vpBack = await waitVpMatch('restored 1280x720', 1000, 1280);
+      const vpBack = await waitVpMatch('restored 1280x720', 1200, 1280);
       console.log(`[U1] Restored viewport OK: ${JSON.stringify(vpBack)}`);
 
       // U2: Real keyboard navigation: Language -> English -> New Game -> 1 Player
