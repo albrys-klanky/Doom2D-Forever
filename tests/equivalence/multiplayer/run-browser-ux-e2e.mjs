@@ -713,7 +713,11 @@ class UxBrowser {
       /* ignore */
     }
     await stopChildGracefully(this.proc);
-    fs.rmSync(this.userDataDir, { recursive: true, force: true });
+    try {
+      fs.rmSync(this.userDataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    } catch {
+      /* ignore transient Chrome child lock during temp dir cleanup */
+    }
   }
 }
 
