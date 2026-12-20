@@ -449,10 +449,6 @@ class NodeWasiFs {
           }
         }
 
-        if (wantCreat) {
-          fs.mkdirSync(path.dirname(resolved.abs), { recursive: true });
-        }
-
         // Derive POSIX open flags strictly from requested WASI rights (fd_read=1<<1, fd_write=1<<6).
         // Open atomically without an existsSync pre-check to avoid TOCTOU filesystem races.
         const rights = BigInt(rBase);
@@ -464,12 +460,25 @@ class NodeWasiFs {
         if (wantCreat) flags |= fs.constants.O_CREAT;
         if (wantExcl && wantCreat) flags |= fs.constants.O_EXCL;
         if (wantTrunc) flags |= fs.constants.O_TRUNC;
+        const openAtomically = () => {
+          try {
+            return fs.openSync(resolved.abs, flags, 0o600);
+          } catch (err) {
+            // Only create missing parent directories after openSync fails with ENOENT and wantCreat is set.
+            if (wantCreat && err && err.code === 'ENOENT') {
+              fs.mkdirSync(path.dirname(resolved.abs), { recursive: true });
+              return fs.openSync(resolved.abs, flags, 0o600);
+            }
+            throw err;
+          }
+        };
         try {
-          const hostFd = fs.openSync(resolved.abs, flags, 0o600);
+          const hostFd = openAtomically();
           const st = fs.fstatSync(hostFd);
           if (st.isDirectory()) {
             fs.closeSync(hostFd);
             if (wantCreat && wantExcl) return ERRNO_EXIST;
+            if (wantWrite || wantTrunc) return ERRNO_ISDIR;
             const fd = this.nextFd++;
             this.fds.set(fd, { type: 'dir', rel: resolved.rel, abs: resolved.abs });
             dv().setUint32(openedFdPtr, fd, true);
@@ -482,6 +491,7 @@ class NodeWasiFs {
         } catch (err) {
           if (err && err.code === 'EISDIR') {
             if (wantCreat && wantExcl) return ERRNO_EXIST;
+            if (wantWrite || wantTrunc) return ERRNO_ISDIR;
             const fd = this.nextFd++;
             this.fds.set(fd, { type: 'dir', rel: resolved.rel, abs: resolved.abs });
             dv().setUint32(openedFdPtr, fd, true);

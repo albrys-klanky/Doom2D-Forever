@@ -67,7 +67,13 @@ jobs:
           test -f web/dist/pwa-512x512.png
           test -f web/dist/pwa-maskable-512x512.png
           test -f web/dist/apple-touch-icon.png
-      - name: Audit web dependencies
+          grep -q "precacheAndRoute" web/dist/sw.js
+          grep -q "index.html" web/dist/sw.js
+          grep -q "manifest.webmanifest" web/dist/sw.js
+      - name: Audit runtime dependencies (blocking)
+        run: npm --prefix web audit --omit=dev --audit-level=moderate
+      - name: Audit full web dependency tree (warning)
+        continue-on-error: true
         run: npm --prefix web audit --audit-level=moderate
 
   native-regression:

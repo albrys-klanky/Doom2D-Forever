@@ -873,6 +873,7 @@ async function main() {
         } catch (err) {
           const failSaveDir = ARTIFACTS_DIR || fs.mkdtempSync(path.join(os.tmpdir(), 'd2df-visual-failures-'));
           maybeSaveArtifacts(failSaveDir, 'V8_mp_crossplay_map01', nativeMpImg, webMpImg, cmp.diffImg);
+          console.error(`  Saved failure diff images to ${failSaveDir}/V8_mp_crossplay_map01-{native,web,diff}.png`);
           throw err;
         }
         console.log('PASS [V8_mp_crossplay_map01]');

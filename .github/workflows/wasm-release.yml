@@ -56,7 +56,7 @@ jobs:
             VER="${INPUT_VERSION:-dry-run}"
             IS_TAG="false"
           fi
-          if [[ ! "${VER}" =~ ^[A-Za-z0-9._-]+$ ]]; then
+          if [[ ! "${VER}" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ || "${VER}" == *".."* ]]; then
             echo "Error: invalid version string '${VER}'" >&2
             exit 1
           fi
