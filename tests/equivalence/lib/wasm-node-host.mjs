@@ -404,8 +404,8 @@ class NodeWasiFs {
           const name = names[i];
           const nameBytes = enc.encode(name);
           const recLen = 24 + nameBytes.length;
-          // Не записываем усечённую запись: при нехватке места возвращаем bufLen,
-          // чтобы вызывающий код продолжил чтение с обновлённым cookie.
+          // Do not write truncated entries: when space runs out, zero the tail and return bufLen
+          // so callers continue reading from the updated cookie.
           if (used + recLen > bufLen) {
             mem.fill(0, bufPtr + used, bufPtr + bufLen);
             used = bufLen;
@@ -452,7 +452,7 @@ class NodeWasiFs {
           fs.mkdirSync(path.dirname(resolved.abs), { recursive: true });
         }
 
-        // Вычисляем POSIX-флаги строго по запрошенным правам WASI (fd_read=1<<1, fd_write=1<<6).
+        // Derive POSIX open flags strictly from requested WASI rights (fd_read=1<<1, fd_write=1<<6).
         const rights = BigInt(rBase);
         const wantRead = (rights & (1n << 1n)) !== 0n;
         const wantWrite = (rights & (1n << 6n)) !== 0n || wantCreat || wantTrunc;
@@ -666,7 +666,7 @@ export class WasmDoom2DFInstance {
       return new TextDecoder().decode(mem.subarray(ptr, end));
     };
 
-    // Соответствует сигнатуре web/src/engine/webaudio.ts: возвращает 1 при успехе, 0 при ошибке.
+    // Matches web/src/engine/webaudio.ts contract: returns 1 on success, 0 on failure.
     const d2dfWebImports = {
       // System & Asyncify
       sys_init: () => {},

@@ -126,7 +126,7 @@ async function main() {
 
     const scriptLines = [
       'sv_public 0',
-      'sv_name "Тестовый сервер D2DF"',
+      'sv_name "\u0422\u0435\u0441\u0442\u043e\u0432\u044b\u0439 \u0441\u0435\u0440\u0432\u0435\u0440 D2DF"',
       'g_gamemode COOP',
       'game doom2d.pk3 MAP01 1',
       'echo SP_MARKER_MAP01_LOADED',
@@ -136,7 +136,7 @@ async function main() {
       'addbot',
       'bot_removeall',
       'suicide',
-      'echo Привет из Doom2DF!',
+      'echo \u041f\u0440\u0438\u0432\u0435\u0442 \u0438\u0437 Doom2DF!',
       'echo SP_MARKER_COMMANDS_OK',
       'quit',
     ];
@@ -163,7 +163,7 @@ async function main() {
     }
     console.log('PASS [SP1]: Boot, DF-Assets loading & proto 188 parity verified');
 
-    // Сохраняем копию конфигов после основного прогона SP1/SP3 (до перезаписи в MAP02/MAP05)
+    // Snapshot config files right after SP1/SP3 (before MAP02/MAP05 overwrite g_gamemode)
     const parseConfig = (text) => {
       const map = new Map();
       for (const rawLine of text.split(/\r?\n/)) {
@@ -217,7 +217,7 @@ async function main() {
       assert.match(res.text, /\[BOT\] .+ left the game\./, `${label}: bot_removeall failed`);
       assert.match(res.text, /SP_MARKER_MAP01_LOADED/, `${label}: missing MAP01 marker`);
       assert.match(res.text, /SP_MARKER_COMMANDS_OK/, `${label}: missing commands marker`);
-      assert.match(res.text, /Привет из Doom2DF!/, `${label}: CP1251 Cyrillic echo mangled`);
+      assert.match(res.text, /\u041f\u0440\u0438\u0432\u0435\u0442 \u0438\u0437 Doom2DF!/, `${label}: CP1251 Cyrillic echo mangled`);
     }
     console.log('PASS [SP3]: Cheats, bots, suicide & CP1251 Cyrillic console commands match identically');
 
@@ -232,7 +232,7 @@ async function main() {
     }
     assert.equal(wasmCfg.get('sv_public'), '0', 'Expected sv_public 0 in persisted config');
     assert.equal(wasmCfg.get('g_gamemode'), 'COOP', 'Expected g_gamemode COOP in persisted config');
-    assert.match(wasmCfg.get('sv_name') || '', /Тестовый сервер D2DF/, 'Expected CP1251 sv_name in persisted config');
+    assert.match(wasmCfg.get('sv_name') || '', /\u0422\u0435\u0441\u0442\u043e\u0432\u044b\u0439 \u0441\u0435\u0440\u0432\u0435\u0440 D2DF/, 'Expected CP1251 sv_name in persisted config');
     console.log(`PASS [SP4]: Config persistence & settings parity verified (Native=${path.basename(natCfgPath)} ${natCfgText.length}B, WASM=${path.basename(wasmCfgPath)} ${wasmCfgText.length}B)`);
 
     // SP5: Live Web sys_poll_cmd injection (UTF-8 -> CP1251)
@@ -250,15 +250,15 @@ async function main() {
         inst.queueCommand('game doom2d.pk3 MAP01 1');
         await inst.waitForLog(/Done loading map\./, 10000);
         inst.queueCommand('echo LIVE_CMD_ASCII_OK');
-        inst.queueCommand('echo Живая кириллица через Web!');
-        await inst.waitForLog(/Живая кириллица через Web!/, 8000);
+        inst.queueCommand('echo \u0416\u0438\u0432\u0430\u044f \u043a\u0438\u0440\u0438\u043b\u043b\u0438\u0446\u0430 \u0447\u0435\u0440\u0435\u0437 Web!');
+        await inst.waitForLog(/\u0416\u0438\u0432\u0430\u044f \u043a\u0438\u0440\u0438\u043b\u043b\u0438\u0446\u0430 \u0447\u0435\u0440\u0435\u0437 Web!/, 8000);
         inst.queueCommand('quit');
       }
     );
     assertNoFatalCrash('WASM Live Cmd', liveRes.text);
     assert.equal(liveRes.code, 0);
     assert.match(liveRes.text, /LIVE_CMD_ASCII_OK/);
-    assert.match(liveRes.text, /Живая кириллица через Web!/);
+    assert.match(liveRes.text, /\u0416\u0438\u0432\u0430\u044f \u043a\u0438\u0440\u0438\u043b\u043b\u0438\u0446\u0430 \u0447\u0435\u0440\u0435\u0437 Web!/);
     assert.match(liveRes.text, /Shutdown with no errors\./);
     console.log('PASS [SP5]: Live WASM sys_poll_cmd ASCII + Cyrillic injection verified');
 

@@ -123,7 +123,7 @@ export class P2PNetworkManager {
   private role: P2PRole = 'idle';
   private mode: SignalingMode = 'ws';
   private roomCode = '';
-  private statusMessage = 'Сетевой режим не запущен.';
+  private statusMessage = 'Networking is idle.';
   private iceServers: RTCIceServer[] = DEFAULT_ICE_SERVERS;
 
   private peersById = new Map<string, ManagedPeer>();
@@ -140,18 +140,18 @@ export class P2PNetworkManager {
     this.signaling = new SignalingClient({
       onStateChange: (state, detail) => {
         if (detail) this.statusMessage = detail;
-        else if (state === 'connected') this.statusMessage = 'Подключено к серверу сигналинга.';
+        else if (state === 'connected') this.statusMessage = 'Connected to signaling server.';
         this.emitState();
       },
       onCreated: (room) => {
         this.roomCode = room;
-        this.statusMessage = `Комната ${room} создана. Ожидание игроков...`;
+        this.statusMessage = `Room ${room} created. Waiting for players...`;
         this.emitState();
       },
       onJoined: (room, _peerId, hostId) => {
         this.roomCode = room;
         this.hostPeerId = hostId;
-        this.statusMessage = `Подключение к хосту комнаты ${room}...`;
+        this.statusMessage = `Connecting to host of room ${room}...`;
         this.emitState();
       },
       onPeerJoined: (peerId) => {
@@ -270,7 +270,7 @@ export class P2PNetworkManager {
         return { ip, ipBe };
       }
     }
-    throw new Error('Достигнут лимит виртуальных IP-адресов в комнате (253 пира).');
+    throw new Error('Virtual IP address limit reached in room (253 peers).');
   }
 
   private createManagedPeer(id: string, virtualIp: string, virtualIpBe: number, sendIceViaWs: boolean): ManagedPeer {
@@ -317,13 +317,13 @@ export class P2PNetworkManager {
 
     dc.addEventListener('open', () => {
       if (this.role === 'client') {
-        this.statusMessage = `P2P-канал с хостом (${VIRTUAL_HOST_IP}) открыт.`;
+        this.statusMessage = `P2P channel to host (${VIRTUAL_HOST_IP}) is open.`;
         if (!this.hostChannelOpenNotified) {
           this.hostChannelOpenNotified = true;
           this.callbacks.onHostChannelOpen?.();
         }
       } else {
-        this.statusMessage = `Игрок подключён (${peer.virtualIp}).`;
+        this.statusMessage = `Peer connected (${peer.virtualIp}).`;
         this.callbacks.onPeerConnected?.(this.toPeerSnapshot(peer));
       }
       this.emitState();
@@ -374,8 +374,8 @@ export class P2PNetworkManager {
 
     if (this.role === 'client') {
       this.hostChannelOpenNotified = false;
-      this.statusMessage = 'P2P-соединение с хостом закрыто.';
-      this.callbacks.onHostDisconnected?.('Соединение с хостом разорвано.');
+      this.statusMessage = 'P2P connection to host closed.';
+      this.callbacks.onHostDisconnected?.('Connection to host lost.');
     } else {
       this.callbacks.onPeerDisconnected?.(peer.id, peer.virtualIp);
     }
@@ -445,7 +445,7 @@ export class P2PNetworkManager {
     } catch (err) {
       this.removePeer(peerId);
       const msg = err instanceof Error ? err.message : String(err);
-      this.callbacks.onError?.(`Ошибка создания WebRTC Offer: ${msg}`);
+      this.callbacks.onError?.(`Failed to create WebRTC Offer: ${msg}`);
     }
   }
 
@@ -516,7 +516,7 @@ export class P2PNetworkManager {
     } catch (err: unknown) {
       if (sid !== this.sessionId) return;
       const msg = err instanceof Error ? err.message : String(err);
-      this.callbacks.onError?.(`Ошибка обработки WebRTC-сигнала: ${msg}`);
+      this.callbacks.onError?.(`Failed to process WebRTC signal: ${msg}`);
     }
   }
 
@@ -537,7 +537,7 @@ export class P2PNetworkManager {
     this.role = 'host';
     this.mode = 'manual';
     this.roomCode = 'MANUAL';
-    this.statusMessage = 'Ручной P2P-хост готов. Создайте SDP Offer для игрока.';
+    this.statusMessage = 'Manual P2P host ready. Create an SDP Offer for a player.';
     this.attachRouterOutbound();
     this.emitState();
   }
@@ -556,7 +556,7 @@ export class P2PNetworkManager {
     });
     this.bindDataChannel(peer, dc);
 
-    this.statusMessage = `Сбор ICE-кандидатов для ${ip}...`;
+    this.statusMessage = `Gathering ICE candidates for ${ip}...`;
     this.emitState();
 
     const offer = await peer.pc.createOffer();
@@ -566,11 +566,11 @@ export class P2PNetworkManager {
     const sdp = peer.pc.localDescription?.sdp;
     if (!sdp) {
       this.removePeer(peerId);
-      throw new Error('Не удалось сформировать локальный SDP Offer.');
+      throw new Error('Failed to generate local SDP Offer.');
     }
 
     const offerToken = await encodeManualSdp('offer', sdp);
-    this.statusMessage = `Offer для ${ip} готов. Передайте его игроку и вставьте Answer.`;
+    this.statusMessage = `Offer for ${ip} is ready. Send it to the player and paste their Answer.`;
     this.emitState();
     return { peerId, virtualIp: ip, offerToken };
   }
@@ -578,22 +578,22 @@ export class P2PNetworkManager {
   async acceptManualAnswer(peerId: string, answerToken: string): Promise<void> {
     const peer = this.peersById.get(peerId);
     if (!peer) {
-      throw new Error('Ожидающий слот игрока не найден. Создайте новый Offer.');
+      throw new Error('No pending player slot found. Create a new Offer first.');
     }
     const parsed = await decodeManualSdp(answerToken);
     if (parsed.t !== 'answer') {
-      throw new Error('Ожидался SDP Answer от клиента, а получен Offer.');
+      throw new Error('Expected an SDP Answer from the client, but received an Offer.');
     }
     await peer.pc.setRemoteDescription({ type: 'answer', sdp: parsed.s });
     peer.remoteDescSet = true;
-    this.statusMessage = `Answer применён для ${peer.virtualIp}. Установка P2P-канала...`;
+    this.statusMessage = `Answer applied for ${peer.virtualIp}. Establishing P2P channel...`;
     this.emitState();
   }
 
   async joinClientManual(offerToken: string): Promise<{ answerToken: string }> {
     const parsed = await decodeManualSdp(offerToken);
     if (parsed.t !== 'offer') {
-      throw new Error('Ожидался SDP Offer от хоста, а получен Answer.');
+      throw new Error('Expected an SDP Offer from the host, but received an Answer.');
     }
 
     this.stop();
@@ -609,7 +609,7 @@ export class P2PNetworkManager {
       this.bindDataChannel(peer, ev.channel);
     });
 
-    this.statusMessage = 'Обработка Offer и сбор ICE-кандидатов...';
+    this.statusMessage = 'Processing Offer and gathering ICE candidates...';
     this.emitState();
 
     await peer.pc.setRemoteDescription({ type: 'offer', sdp: parsed.s });
@@ -622,11 +622,11 @@ export class P2PNetworkManager {
     const sdp = peer.pc.localDescription?.sdp;
     if (!sdp) {
       this.stop();
-      throw new Error('Не удалось сформировать SDP Answer.');
+      throw new Error('Failed to generate SDP Answer.');
     }
 
     const answerToken = await encodeManualSdp('answer', sdp);
-    this.statusMessage = 'Answer готов. Отправьте его хосту — канал откроется автоматически.';
+    this.statusMessage = 'Answer ready. Send it to the host — the channel will open automatically.';
     this.emitState();
     return { answerToken };
   }
@@ -660,7 +660,7 @@ export class P2PNetworkManager {
     this.hostPeerId = '';
     this.hostChannelOpenNotified = false;
     this.nextClientOctet = 2;
-    this.statusMessage = 'Сетевой режим отключён.';
+    this.statusMessage = 'Networking stopped.';
     this.emitState();
   }
 

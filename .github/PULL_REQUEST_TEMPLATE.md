@@ -1,16 +1,16 @@
-## Описание изменений
+## Summary
 
-Кратко опишите суть задачи и принятые решения.
+Briefly describe the changes and motivation.
 
-## Чек-лист перед слиянием
+## Checklist
 
-- [ ] Целевая ветка — `web-master` (или родительская ветка стека).
-- [ ] Код, комментарии, документация и описание PR написаны на русском языке.
-- [ ] Исходные upstream-файлы `.pas`/`.dpr` в кодировке CP1251 не повреждены.
-- [ ] Новые/изменённые GitHub Actions закреплены по полному 40-символьному SHA.
-- [ ] Локальные тесты и проверки сборки пройдены.
-- [ ] В качестве ревьюера назначен `albry-git`, в качестве исполнителя — `albrys-klanky`, проставлены лейблы.
+- [ ] Target branch is `web-master` (or the parent branch in a stacked PR).
+- [ ] PR title, description, comments, code comments, and documentation are in English.
+- [ ] Upstream CP1251 `.pas`/`.dpr` files were not corrupted.
+- [ ] Any new or updated GitHub Actions are pinned to full 40-character commit SHAs.
+- [ ] Local tests and build checks pass.
+- [ ] Reviewer (`albry-git`), assignee (`albrys-klanky`), and relevant labels are set.
 
-## Проверка
+## Verification
 
-Перечислите команды и результаты проверки (или укажите, какие проверки выполняются в CI).
+List commands executed and test results (or CI checks verifying the change).

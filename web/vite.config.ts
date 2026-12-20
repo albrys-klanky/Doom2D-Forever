@@ -14,10 +14,10 @@ export default defineConfig({
       includeAssets: ['icon.svg', 'apple-touch-icon.png', 'pwa-192x192.png', 'pwa-512x512.png', 'pwa-maskable-512x512.png'],
       manifest: {
         id: './',
-        lang: 'ru',
+        lang: 'en',
         name: 'Doom 2D Forever',
         short_name: 'Doom2DF',
-        description: 'Официальный WebAssembly-порт Doom 2D Forever с офлайн-режимом, WebRTC P2P и кроссплеем через мост.',
+        description: 'WebAssembly port of Doom 2D Forever with offline PWA mode, WebRTC P2P, and bridge crossplay.',
         theme_color: '#14181e',
         background_color: '#0d0f12',
         display: 'standalone',

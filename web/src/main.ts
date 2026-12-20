@@ -128,11 +128,11 @@ class Doom2DFApp {
 
         <div class="flex items-center gap-2 sm:gap-3">
           <div class="flex items-center gap-1.5 bg-[#0d0f12] border border-[#242b35] px-2 h-8">
-            <button id="btn-mute" type="button" title="Звук" class="text-[#cbd5e1] hover:text-white cursor-pointer flex items-center">
+            <button id="btn-mute" type="button" title="Audio" class="text-[#cbd5e1] hover:text-white cursor-pointer flex items-center">
               ${iconSvg(this.muted ? VolumeX : Volume2, 'w-4 h-4')}
             </button>
             <input id="vol-slider" type="range" min="0" max="100" value="${Math.round(this.volume * 100)}"
-              class="w-16 sm:w-20 accent-[#e8482b] cursor-pointer h-1" aria-label="Громкость" />
+              class="w-16 sm:w-20 accent-[#e8482b] cursor-pointer h-1" aria-label="Volume" />
           </div>
 
           <div class="hidden md:flex items-center bg-[#0d0f12] border border-[#242b35] h-8 text-xs font-mono-code">
@@ -146,22 +146,22 @@ class Doom2DFApp {
             <button data-lang="English" class="lang-btn px-2 h-full cursor-pointer border-l border-[#242b35] transition-colors">EN</button>
           </div>
 
-          <button id="btn-fullscreen" type="button" title="Во весь экран"
+          <button id="btn-fullscreen" type="button" title="Fullscreen"
             class="h-8 w-8 flex items-center justify-center bg-[#0d0f12] border border-[#242b35] text-[#cbd5e1] hover:text-white hover:border-[#3b4656] cursor-pointer">
             ${iconSvg(Maximize2, 'w-4 h-4')}
           </button>
         </div>
 
         <div class="flex items-center gap-1.5">
-          <button id="btn-pwa-install" type="button" title="Установить как приложение"
+          <button id="btn-pwa-install" type="button" title="Install as App"
             class="hidden h-8 px-2.5 flex items-center gap-1.5 bg-[#e8482b] hover:bg-[#f0563a] text-xs font-semibold text-white cursor-pointer">
             ${iconSvg(Download, 'w-3.5 h-3.5')}
-            <span class="hidden sm:inline">Установить</span>
+            <span class="hidden sm:inline">Install</span>
           </button>
           <button data-drawer="network" type="button"
             class="drawer-open-btn h-8 px-2.5 flex items-center gap-1.5 bg-[#1b212a] hover:bg-[#242c38] border border-[#2a3340] text-xs font-medium text-[#e2e8f0] cursor-pointer">
             ${iconSvg(Network, 'w-3.5 h-3.5 text-[#e8482b]')}
-            <span class="hidden sm:inline">Сеть</span>
+            <span class="hidden sm:inline">Network</span>
           </button>
           <button data-drawer="wads" type="button"
             class="drawer-open-btn h-8 px-2.5 flex items-center gap-1.5 bg-[#1b212a] hover:bg-[#242c38] border border-[#2a3340] text-xs font-medium text-[#e2e8f0] cursor-pointer">
@@ -171,12 +171,12 @@ class Doom2DFApp {
           <button data-drawer="saves" type="button"
             class="drawer-open-btn h-8 px-2.5 flex items-center gap-1.5 bg-[#1b212a] hover:bg-[#242c38] border border-[#2a3340] text-xs font-medium text-[#e2e8f0] cursor-pointer">
             ${iconSvg(HardDrive, 'w-3.5 h-3.5 text-[#cbd5e1]')}
-            <span class="hidden lg:inline">Сохранения</span>
+            <span class="hidden lg:inline">Saves</span>
           </button>
           <button data-drawer="controls" type="button"
             class="drawer-open-btn h-8 px-2.5 flex items-center gap-1.5 bg-[#1b212a] hover:bg-[#242c38] border border-[#2a3340] text-xs font-medium text-[#e2e8f0] cursor-pointer">
             ${iconSvg(Gamepad2, 'w-3.5 h-3.5 text-[#cbd5e1]')}
-            <span class="hidden xl:inline">Управление</span>
+            <span class="hidden xl:inline">Controls</span>
           </button>
         </div>
       </header>
@@ -196,14 +196,14 @@ class Doom2DFApp {
                   DOOM 2D FOREVER
                 </h2>
                 <p id="overlay-sub" class="text-xs text-[#8e99a8]">
-                  Официальный порт движка Free Pascal на WebAssembly + WebGL2 + Web Audio + WebRTC P2P
+                  Free Pascal engine port to WebAssembly + WebGL2 + Web Audio + WebRTC P2P
                 </p>
               </div>
             </div>
 
             <div id="progress-wrap" class="mb-5 hidden">
               <div class="flex items-center justify-between text-xs text-[#94a3b8] mb-1.5 font-mono-code">
-                <span id="progress-text" class="truncate pr-2">Подготовка ресурсов...</span>
+                <span id="progress-text" class="truncate pr-2">Preparing assets...</span>
               </div>
               <div class="w-full h-1.5 bg-[#0d0f12] overflow-hidden">
                 <div id="progress-bar" class="h-full bg-[#e8482b] transition-all duration-150" style="width: 0%"></div>
@@ -214,12 +214,12 @@ class Doom2DFApp {
               <button id="btn-play" type="button"
                 class="flex-1 h-11 bg-[#e8482b] hover:bg-[#f0563a] disabled:opacity-50 disabled:cursor-not-allowed text-white font-semibold text-sm tracking-wide uppercase flex items-center justify-center gap-2 cursor-pointer transition-colors">
                 ${iconSvg(Play, 'w-4 h-4')}
-                <span>Играть</span>
+                <span>Play</span>
               </button>
               <button id="btn-open-net-cta" type="button"
                 class="h-11 px-3.5 bg-[#1b212a] hover:bg-[#242c38] border border-[#2a3340] text-[#e2e8f0] text-sm font-medium flex items-center gap-1.5 cursor-pointer transition-colors">
                 ${iconSvg(Network, 'w-4 h-4 text-[#e8482b]')}
-                <span>Сеть</span>
+                <span>Network</span>
               </button>
               <button id="btn-open-wads-cta" type="button"
                 class="h-11 px-3.5 bg-[#1b212a] hover:bg-[#242c38] border border-[#2a3340] text-[#e2e8f0] text-sm font-medium cursor-pointer transition-colors">
@@ -228,8 +228,8 @@ class Doom2DFApp {
             </div>
 
             <div class="mt-4 pt-4 border-t border-[#242b35] flex items-center justify-between text-xs text-[#8e99a8]">
-              <span>Ресурсы: открытые DF-Assets</span>
-              <span class="font-mono-code">WASD / Стрелки · Enter · Esc</span>
+              <span>Assets: open DF-Assets</span>
+              <span class="font-mono-code">WASD / Arrows · Enter · Esc</span>
             </div>
           </div>
         </div>
@@ -239,7 +239,7 @@ class Doom2DFApp {
 
         <!-- Optional virtual text input bar triggered by engine sys_show_keyboard -->
         <div id="mobile-input-wrap" class="hidden absolute bottom-3 left-1/2 -translate-x-1/2 bg-[#14181e] border border-[#2c3543] p-2 flex items-center gap-2 z-20">
-          <input id="mobile-text-input" type="text" placeholder="Ввод текста в игру..."
+          <input id="mobile-text-input" type="text" placeholder="Send text to game..."
             class="bg-[#0d0f12] border border-[#242b35] px-2.5 py-1.5 text-sm text-white w-56 focus:outline-none focus:border-[#e8482b]" />
           <button id="mobile-text-send" type="button" class="px-3 py-1.5 bg-[#e8482b] text-xs font-semibold text-white cursor-pointer">OK</button>
           <button id="mobile-text-close" type="button" class="p-1.5 text-[#8e99a8] hover:text-white cursor-pointer">${iconSvg(X, 'w-4 h-4')}</button>
@@ -249,7 +249,7 @@ class Doom2DFApp {
         <div id="offline-banner"
           class="hidden absolute bottom-4 left-4 bg-[#14181e]/95 border border-[#f5a623]/60 px-3 py-1.5 text-xs text-[#fde68a] flex items-center gap-2 z-30">
           <span class="w-2 h-2 bg-[#f5a623] shrink-0"></span>
-          <span>Офлайн-режим — используются локальные файлы и кэш</span>
+          <span>Offline mode — using local files and cache</span>
         </div>
 
         <!-- Toast notification -->
@@ -258,14 +258,14 @@ class Doom2DFApp {
         <!-- iOS Safari PWA install guide modal -->
         <div id="ios-install-modal" class="hidden fixed inset-0 bg-[#08090b]/80 flex items-center justify-center p-4 z-50">
           <div class="w-full max-w-sm bg-[#14181e] border border-[#2c3543] p-5 space-y-3">
-            <h3 class="font-display font-bold text-lg uppercase tracking-wide text-white">Установка на iPhone / iPad</h3>
+            <h3 class="font-display font-bold text-lg uppercase tracking-wide text-white">Install on iPhone / iPad</h3>
             <p class="text-xs text-[#cbd5e1] leading-relaxed">
-              1. Нажмите кнопку <strong class="text-white">«Поделиться»</strong> на панели Safari.<br />
-              2. Выберите пункт <strong class="text-white">«На экран „Домой“»</strong> и подтвердите добавление.
+              1. Tap the <strong class="text-white">Share</strong> button in the Safari toolbar.<br />
+              2. Choose <strong class="text-white">Add to Home Screen</strong> and confirm.
             </p>
             <button id="ios-install-close" type="button"
               class="w-full h-9 bg-[#e8482b] hover:bg-[#f0563a] text-xs font-semibold uppercase tracking-wide text-white cursor-pointer">
-              Понятно
+              Got it
             </button>
           </div>
         </div>
@@ -276,12 +276,12 @@ class Doom2DFApp {
         class="fixed top-[52px] right-0 bottom-0 w-full max-w-[430px] bg-[#14181e] border-l border-[#242b35] z-30 transform translate-x-full transition-transform duration-200 flex flex-col">
         <div class="h-11 px-3 border-b border-[#242b35] flex items-center justify-between shrink-0">
           <div class="flex items-center gap-1">
-            <button data-tab="network" class="tab-btn px-2 py-1.5 text-xs font-semibold cursor-pointer">Сеть</button>
+            <button data-tab="network" class="tab-btn px-2 py-1.5 text-xs font-semibold cursor-pointer">Network</button>
             <button data-tab="wads" class="tab-btn px-2 py-1.5 text-xs font-semibold cursor-pointer">WAD</button>
-            <button data-tab="saves" class="tab-btn px-2 py-1.5 text-xs font-semibold cursor-pointer">Сохранения</button>
-            <button data-tab="controls" class="tab-btn px-2 py-1.5 text-xs font-semibold cursor-pointer">Управление</button>
+            <button data-tab="saves" class="tab-btn px-2 py-1.5 text-xs font-semibold cursor-pointer">Saves</button>
+            <button data-tab="controls" class="tab-btn px-2 py-1.5 text-xs font-semibold cursor-pointer">Controls</button>
           </div>
-          <button id="btn-close-drawer" type="button" class="p-1.5 text-[#8e99a8] hover:text-white cursor-pointer" title="Закрыть">
+          <button id="btn-close-drawer" type="button" class="p-1.5 text-[#8e99a8] hover:text-white cursor-pointer" title="Close">
             ${iconSvg(X, 'w-4 h-4')}
           </button>
         </div>
@@ -476,7 +476,7 @@ class Doom2DFApp {
         localStorage.setItem('d2df_lang', nextLang);
         this.syncToggleButtons();
         if (this.runtime.isRunning()) {
-          this.showToast('Язык изменится после перезапуска игры');
+          this.showToast('Language change takes effect after restarting the game');
         }
       });
     });
@@ -632,7 +632,7 @@ class Doom2DFApp {
     const pct = p.totalBytes > 0 ? Math.min(100, Math.round((p.loadedBytes / p.totalBytes) * 100)) : 0;
     this.progressWrapEl.classList.remove('hidden');
     this.progressBarEl.style.width = `${pct}%`;
-    const tag = p.fromCache ? 'кэш' : 'загрузка';
+    const tag = p.fromCache ? 'cached' : 'fetching';
     this.progressTextEl.textContent = `${tag}: ${p.currentFile} (${formatBytes(p.loadedBytes)} / ${formatBytes(p.totalBytes)})`;
   }
 
@@ -651,32 +651,32 @@ class Doom2DFApp {
     if (status === 'idle') {
       this.overlayTitleEl.textContent = 'DOOM 2D FOREVER';
       this.overlaySubEl.textContent = this.manifest
-        ? `Официальные DF-Assets готовы (${formatBytes(this.manifest.totalBytes)})`
-        : 'Официальный порт движка Free Pascal на WebAssembly + WebGL2 + Web Audio';
+        ? `Official DF-Assets ready (${formatBytes(this.manifest.totalBytes)})`
+        : 'Free Pascal engine port to WebAssembly + WebGL2 + Web Audio';
       this.progressWrapEl.classList.add('hidden');
-      this.playBtnEl.innerHTML = `${iconSvg(Play, 'w-4 h-4')}<span>Играть</span>`;
+      this.playBtnEl.innerHTML = `${iconSvg(Play, 'w-4 h-4')}<span>Play</span>`;
     } else if (status === 'loading-assets') {
-      this.overlayTitleEl.textContent = 'ЗАГРУЗКА РЕСУРСОВ';
-      this.overlaySubEl.textContent = detail || 'Загрузка официальных DF-Assets...';
+      this.overlayTitleEl.textContent = 'LOADING ASSETS';
+      this.overlaySubEl.textContent = detail || 'Loading official DF-Assets...';
       this.progressWrapEl.classList.remove('hidden');
-      this.playBtnEl.innerHTML = `<span>Подготовка...</span>`;
+      this.playBtnEl.innerHTML = `<span>Preparing...</span>`;
     } else if (status === 'loading-wasm') {
-      this.overlayTitleEl.textContent = 'ЗАПУСК ДВИЖКА';
-      this.overlaySubEl.textContent = detail || 'Инициализация Doom2DF.wasm...';
+      this.overlayTitleEl.textContent = 'STARTING ENGINE';
+      this.overlaySubEl.textContent = detail || 'Initializing Doom2DF.wasm...';
       this.progressWrapEl.classList.remove('hidden');
       this.progressBarEl.style.width = '100%';
-      this.progressTextEl.textContent = 'Компиляция WebAssembly-модуля...';
-      this.playBtnEl.innerHTML = `<span>Запуск...</span>`;
+      this.progressTextEl.textContent = 'Compiling WebAssembly module...';
+      this.playBtnEl.innerHTML = `<span>Starting...</span>`;
     } else if (status === 'stopped') {
-      this.overlayTitleEl.textContent = 'СЕССИЯ ЗАВЕРШЕНА';
-      this.overlaySubEl.textContent = detail || 'Нажмите «Играть» для нового запуска.';
+      this.overlayTitleEl.textContent = 'SESSION ENDED';
+      this.overlaySubEl.textContent = detail || 'Click Play to start a new session.';
       this.progressWrapEl.classList.add('hidden');
-      this.playBtnEl.innerHTML = `${iconSvg(RotateCcw, 'w-4 h-4')}<span>Запустить снова</span>`;
+      this.playBtnEl.innerHTML = `${iconSvg(RotateCcw, 'w-4 h-4')}<span>Play Again</span>`;
     } else if (status === 'error') {
-      this.overlayTitleEl.textContent = 'ОШИБКА ЗАПУСКА';
-      this.overlaySubEl.textContent = detail || 'Не удалось запустить движок. Подробности в логе.';
+      this.overlayTitleEl.textContent = 'LAUNCH ERROR';
+      this.overlaySubEl.textContent = detail || 'Failed to start engine. Check the console log for details.';
       this.progressWrapEl.classList.add('hidden');
-      this.playBtnEl.innerHTML = `${iconSvg(RotateCcw, 'w-4 h-4')}<span>Повторить</span>`;
+      this.playBtnEl.innerHTML = `${iconSvg(RotateCcw, 'w-4 h-4')}<span>Retry</span>`;
     }
   }
 
@@ -708,17 +708,17 @@ class Doom2DFApp {
     this.drawerBodyEl.innerHTML = `
       <section class="space-y-2.5">
         <div class="flex items-center justify-between">
-          <h3 class="text-xs font-semibold uppercase tracking-wider text-[#94a3b8]">Добавить пользовательский WAD / PK3 / DFZ</h3>
+          <h3 class="text-xs font-semibold uppercase tracking-wider text-[#94a3b8]">Add Custom WAD / PK3 / DFZ</h3>
         </div>
 
         <div class="flex items-center gap-2 text-xs">
-          <label for="wad-target-dir" class="text-[#8e99a8] shrink-0">Папка:</label>
+          <label for="wad-target-dir" class="text-[#8e99a8] shrink-0">Folder:</label>
           <select id="wad-target-dir" class="flex-1 bg-[#0d0f12] border border-[#242b35] px-2 py-1.5 text-[#f1f5f9] font-mono-code text-xs focus:outline-none focus:border-[#e8482b]">
-            <option value="/maps" ${this.wadTargetDir === '/maps' ? 'selected' : ''}>/maps (одиночные карты)</option>
-            <option value="/maps/megawads" ${this.wadTargetDir === '/maps/megawads' ? 'selected' : ''}>/maps/megawads (мегавады)</option>
-            <option value="/data/models" ${this.wadTargetDir === '/data/models' ? 'selected' : ''}>/data/models (модели игроков)</option>
-            <option value="/wads" ${this.wadTargetDir === '/wads' ? 'selected' : ''}>/wads (ресурсы / текстуры)</option>
-            <option value="/data" ${this.wadTargetDir === '/data' ? 'selected' : ''}>/data (основные архивы)</option>
+            <option value="/maps" ${this.wadTargetDir === '/maps' ? 'selected' : ''}>/maps (single maps)</option>
+            <option value="/maps/megawads" ${this.wadTargetDir === '/maps/megawads' ? 'selected' : ''}>/maps/megawads (megawads)</option>
+            <option value="/data/models" ${this.wadTargetDir === '/data/models' ? 'selected' : ''}>/data/models (player models)</option>
+            <option value="/wads" ${this.wadTargetDir === '/wads' ? 'selected' : ''}>/wads (resources / textures)</option>
+            <option value="/data" ${this.wadTargetDir === '/data' ? 'selected' : ''}>/data (core archives)</option>
           </select>
         </div>
 
@@ -727,26 +727,26 @@ class Doom2DFApp {
           <input id="wad-file-input" type="file" multiple accept=".wad,.dfz,.pk3,.zip" class="hidden" />
           <div class="flex flex-col items-center gap-1.5 text-[#cbd5e1]">
             ${iconSvg(Upload, 'w-5 h-5 text-[#e8482b]')}
-            <span class="text-xs font-medium">Выберите или перетащите .wad / .dfz / .pk3 / .zip</span>
-            <span class="text-[11px] text-[#64748b]">Файлы сохраняются локально в IndexedDB браузера</span>
+            <span class="text-xs font-medium">Select or drag & drop .wad / .dfz / .pk3 / .zip</span>
+            <span class="text-[11px] text-[#64748b]">Files are stored locally in browser IndexedDB</span>
           </div>
         </label>
       </section>
 
       <section class="space-y-2">
         <div class="flex items-center justify-between">
-          <h3 class="text-xs font-semibold uppercase tracking-wider text-[#94a3b8]">Ваши файлы (${customWads.length})</h3>
+          <h3 class="text-xs font-semibold uppercase tracking-wider text-[#94a3b8]">Your Files (${customWads.length})</h3>
           ${
             this.runtime.isRunning()
               ? `<button id="btn-restart-wads" type="button" class="text-xs text-[#f5a623] hover:underline flex items-center gap-1 cursor-pointer">
-                  ${iconSvg(RotateCcw, 'w-3 h-3')}<span>Перезапустить игру</span>
+                  ${iconSvg(RotateCcw, 'w-3 h-3')}<span>Restart Game</span>
                  </button>`
               : ''
           }
         </div>
         ${
           customWads.length === 0
-            ? `<p class="text-xs text-[#64748b] bg-[#0d0f12] border border-[#1e242d] px-3 py-2.5">Пользовательские WAD ещё не загружены.</p>`
+            ? `<p class="text-xs text-[#64748b] bg-[#0d0f12] border border-[#1e242d] px-3 py-2.5">No custom WADs uploaded yet.</p>`
             : `<ul class="divide-y divide-[#1e242d] border border-[#242b35] bg-[#0d0f12]">
                 ${customWads
                   .map(
@@ -756,7 +756,7 @@ class Doom2DFApp {
                       <div class="font-mono-code text-[#f1f5f9] truncate">${escapeHtml(f.path)}</div>
                       <div class="text-[11px] text-[#64748b]">${formatBytes(f.bytes.byteLength)}</div>
                     </div>
-                    <button data-del-path="${escapeHtml(f.path)}" type="button" title="Удалить"
+                    <button data-del-path="${escapeHtml(f.path)}" type="button" title="Delete"
                       class="del-user-file p-1.5 text-[#8e99a8] hover:text-[#ef4444] cursor-pointer shrink-0">
                       ${iconSvg(Trash2, 'w-3.5 h-3.5')}
                     </button>
@@ -769,7 +769,7 @@ class Doom2DFApp {
 
       <section class="space-y-2 pt-2 border-t border-[#242b35]">
         <h3 class="text-xs font-semibold uppercase tracking-wider text-[#94a3b8]">
-          Официальные DF-Assets (${officialFiles.length})
+          Official DF-Assets (${officialFiles.length})
         </h3>
         <ul class="divide-y divide-[#1e242d] border border-[#242b35] bg-[#0d0f12]">
           ${officialFiles
@@ -796,7 +796,7 @@ class Doom2DFApp {
         await saveCustomWadFile(file, this.wadTargetDir, this.runtime.getVfs());
       }
       await this.refreshUserFiles();
-      this.showToast(`Загружено файлов: ${files.length} → ${this.wadTargetDir}`);
+      this.showToast(`Uploaded ${files.length} file(s) -> ${this.wadTargetDir}`);
     };
 
     const fileInput = this.drawerBodyEl.querySelector<HTMLInputElement>('#wad-file-input');
@@ -837,29 +837,29 @@ class Doom2DFApp {
     this.drawerBodyEl.innerHTML = `
       <section class="space-y-2.5">
         <p class="text-xs text-[#94a3b8] leading-relaxed">
-          Конфигурация <span class="font-mono-code text-[#e2e8f0]">/dfconfig.cfg</span> и сохранения из
-          <span class="font-mono-code text-[#e2e8f0]">/data/saves/</span> автоматически сохраняются в IndexedDB.
+          Configuration <span class="font-mono-code text-[#e2e8f0]">/dfconfig.cfg</span> and saves from
+          <span class="font-mono-code text-[#e2e8f0]">/data/saves/</span> are automatically persisted to IndexedDB.
         </p>
 
         <div class="flex items-center gap-2">
           <button id="btn-export-saves" type="button"
             class="flex-1 h-9 px-3 bg-[#1b212a] hover:bg-[#242c38] border border-[#2a3340] text-xs font-medium text-[#f1f5f9] flex items-center justify-center gap-1.5 cursor-pointer">
-            ${iconSvg(Download, 'w-3.5 h-3.5')}<span>Экспорт (.json)</span>
+            ${iconSvg(Download, 'w-3.5 h-3.5')}<span>Export (.json)</span>
           </button>
           <label class="flex-1 h-9 px-3 bg-[#1b212a] hover:bg-[#242c38] border border-[#2a3340] text-xs font-medium text-[#f1f5f9] flex items-center justify-center gap-1.5 cursor-pointer">
             <input id="saves-import-input" type="file" accept=".json,application/json" class="hidden" />
-            ${iconSvg(Upload, 'w-3.5 h-3.5')}<span>Импорт (.json)</span>
+            ${iconSvg(Upload, 'w-3.5 h-3.5')}<span>Import (.json)</span>
           </label>
         </div>
       </section>
 
       <section class="space-y-2">
         <h3 class="text-xs font-semibold uppercase tracking-wider text-[#94a3b8]">
-          Сохранённые файлы (${saveFiles.length})
+          Saved Files (${saveFiles.length})
         </h3>
         ${
           saveFiles.length === 0
-            ? `<p class="text-xs text-[#64748b] bg-[#0d0f12] border border-[#1e242d] px-3 py-2.5">Пока нет сохранённых данных. Запустите игру и сохраните прогресс.</p>`
+            ? `<p class="text-xs text-[#64748b] bg-[#0d0f12] border border-[#1e242d] px-3 py-2.5">No saved data yet. Start the game and save your progress.</p>`
             : `<ul class="divide-y divide-[#1e242d] border border-[#242b35] bg-[#0d0f12]">
                 ${saveFiles
                   .map(
@@ -870,11 +870,11 @@ class Doom2DFApp {
                       <div class="text-[11px] text-[#64748b]">${formatBytes(f.bytes.byteLength)}</div>
                     </div>
                     <div class="flex items-center gap-1 shrink-0">
-                      <button data-dl-path="${escapeHtml(f.path)}" type="button" title="Скачать файл"
+                      <button data-dl-path="${escapeHtml(f.path)}" type="button" title="Download file"
                         class="dl-save-file p-1.5 text-[#8e99a8] hover:text-white cursor-pointer">
                         ${iconSvg(Download, 'w-3.5 h-3.5')}
                       </button>
-                      <button data-del-save="${escapeHtml(f.path)}" type="button" title="Удалить"
+                      <button data-del-save="${escapeHtml(f.path)}" type="button" title="Delete"
                         class="del-save-file p-1.5 text-[#8e99a8] hover:text-[#ef4444] cursor-pointer">
                         ${iconSvg(Trash2, 'w-3.5 h-3.5')}
                       </button>
@@ -896,7 +896,7 @@ class Doom2DFApp {
         a.download = `doom2df-saves-${new Date().toISOString().slice(0, 10)}.json`;
         a.click();
         URL.revokeObjectURL(url);
-        this.showToast(`Экспортировано файлов: ${bundle.files.length}`);
+        this.showToast(`Exported ${bundle.files.length} file(s)`);
       });
     });
 
@@ -908,9 +908,9 @@ class Doom2DFApp {
         try {
           const count = await importSavesJson(txt, this.runtime.getVfs());
           await this.refreshUserFiles();
-          this.showToast(`Импортировано файлов: ${count}`);
+          this.showToast(`Imported ${count} file(s)`);
         } catch (err: unknown) {
-          this.showToast(err instanceof Error ? err.message : 'Ошибка импорта');
+          this.showToast(err instanceof Error ? err.message : 'Import failed');
         }
       });
       importInput.value = '';
@@ -944,25 +944,25 @@ class Doom2DFApp {
   private renderControlsTab(): void {
     this.drawerBodyEl.innerHTML = `
       <section class="space-y-2">
-        <h3 class="text-xs font-semibold uppercase tracking-wider text-[#94a3b8]">Управление по умолчанию</h3>
+        <h3 class="text-xs font-semibold uppercase tracking-wider text-[#94a3b8]">Default Controls</h3>
         <div class="border border-[#242b35] bg-[#0d0f12] divide-y divide-[#1e242d] text-xs">
-          <div class="px-3 py-2 flex justify-between"><span class="text-[#94a3b8]">Движение / прицел</span><span class="font-mono-code text-white">Стрелки / W A S D</span></div>
-          <div class="px-3 py-2 flex justify-between"><span class="text-[#94a3b8]">Прыжок</span><span class="font-mono-code text-white">Space / W / ↑</span></div>
-          <div class="px-3 py-2 flex justify-between"><span class="text-[#94a3b8]">Огонь / Действие</span><span class="font-mono-code text-white">Ctrl / E / Enter</span></div>
-          <div class="px-3 py-2 flex justify-between"><span class="text-[#94a3b8]">Смена оружия</span><span class="font-mono-code text-white">Q / E / 1–9</span></div>
-          <div class="px-3 py-2 flex justify-between"><span class="text-[#94a3b8]">Меню / Пауза</span><span class="font-mono-code text-white">Esc</span></div>
-          <div class="px-3 py-2 flex justify-between"><span class="text-[#94a3b8]">Консоль движка</span><span class="font-mono-code text-white">~ (Тильда)</span></div>
+          <div class="px-3 py-2 flex justify-between"><span class="text-[#94a3b8]">Move / Aim</span><span class="font-mono-code text-white">Arrows / W A S D</span></div>
+          <div class="px-3 py-2 flex justify-between"><span class="text-[#94a3b8]">Jump</span><span class="font-mono-code text-white">Space / W / ↑</span></div>
+          <div class="px-3 py-2 flex justify-between"><span class="text-[#94a3b8]">Fire / Action</span><span class="font-mono-code text-white">Ctrl / E / Enter</span></div>
+          <div class="px-3 py-2 flex justify-between"><span class="text-[#94a3b8]">Switch Weapon</span><span class="font-mono-code text-white">Q / E / 1–9</span></div>
+          <div class="px-3 py-2 flex justify-between"><span class="text-[#94a3b8]">Menu / Pause</span><span class="font-mono-code text-white">Esc</span></div>
+          <div class="px-3 py-2 flex justify-between"><span class="text-[#94a3b8]">Engine Console</span><span class="font-mono-code text-white">~ (Tilde)</span></div>
         </div>
       </section>
 
       <section class="space-y-2">
         <div class="flex items-center justify-between text-xs bg-[#0d0f12] border border-[#242b35] px-3 py-2.5">
-          <span class="text-[#94a3b8]">Подключённые геймпады (Gamepad API)</span>
+          <span class="text-[#94a3b8]">Connected Gamepads (Gamepad API)</span>
           <span class="font-mono-code ${this.gamepadCount > 0 ? 'text-[#22c55e]' : 'text-[#64748b]'}">${this.gamepadCount}</span>
         </div>
 
         <div class="flex items-center justify-between text-xs bg-[#0d0f12] border border-[#242b35] px-3 py-2">
-          <span class="text-[#94a3b8]">Экранный сенсорный геймпад</span>
+          <span class="text-[#94a3b8]">On-Screen Touch Gamepad</span>
           <div class="flex items-center border border-[#242b35] bg-[#14181e] font-mono-code text-[11px]">
             ${(['auto', 'on', 'off'] as TouchMode[])
               .map(
@@ -971,7 +971,7 @@ class Doom2DFApp {
                 class="touch-mode-btn px-2 py-1 cursor-pointer ${
                   m !== 'auto' ? 'border-l border-[#242b35]' : ''
                 } ${this.touchMode === m ? 'bg-[#e8482b] text-white font-semibold' : 'text-[#8e99a8] hover:text-white'}">
-                ${m === 'auto' ? 'АВТО' : m === 'on' ? 'ВКЛ' : 'ВЫКЛ'}
+                ${m === 'auto' ? 'AUTO' : m === 'on' ? 'ON' : 'OFF'}
               </button>`
               )
               .join('')}
@@ -981,7 +981,7 @@ class Doom2DFApp {
           this.runtime.isRunning()
             ? `<button id="btn-restart-ctrl" type="button"
                 class="w-full h-9 bg-[#1b212a] hover:bg-[#242c38] border border-[#2a3340] text-xs font-medium text-[#f1f5f9] flex items-center justify-center gap-1.5 cursor-pointer">
-                ${iconSvg(RotateCcw, 'w-3.5 h-3.5')}<span>Перезапустить движок</span>
+                ${iconSvg(RotateCcw, 'w-3.5 h-3.5')}<span>Restart Engine</span>
                </button>`
             : ''
         }
@@ -989,8 +989,8 @@ class Doom2DFApp {
 
       <section class="space-y-2 pt-2 border-t border-[#242b35]">
         <div class="flex items-center justify-between">
-          <h3 class="text-xs font-semibold uppercase tracking-wider text-[#94a3b8]">Лог движка</h3>
-          <button id="btn-clear-logs" type="button" class="text-[11px] text-[#8e99a8] hover:text-white cursor-pointer">Очистить</button>
+          <h3 class="text-xs font-semibold uppercase tracking-wider text-[#94a3b8]">Engine Log</h3>
+          <button id="btn-clear-logs" type="button" class="text-[11px] text-[#8e99a8] hover:text-white cursor-pointer">Clear</button>
         </div>
         <div id="engine-log-box" class="h-64 overflow-y-auto bg-[#08090b] border border-[#242b35] p-2.5 font-mono-code text-[11px] leading-relaxed space-y-0.5">
           ${this.logs
@@ -1041,7 +1041,7 @@ class Doom2DFApp {
    * Inactive in production deployments.
    */
   public attachLocalTestHook(): void {
-    // Хук включается только в dev-сборке или при явном VITE_ENABLE_TEST_HOOK=1 во время сборки.
+    // Hook is enabled only in dev builds or when VITE_ENABLE_TEST_HOOK=1 is explicitly set at build time.
     if (!(import.meta.env.DEV || __D2DF_ENABLE_TEST_HOOK__)) return;
     if (import.meta.env.DEV || __D2DF_ENABLE_TEST_HOOK__) {
     const host = window.location.hostname;

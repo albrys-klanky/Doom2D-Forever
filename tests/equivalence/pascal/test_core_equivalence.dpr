@@ -187,7 +187,7 @@ begin
   hit := lineAABBIntersects(0, 0, 10, 0, 20, 10, 30, 20, inx, iny);
   writeln('GEOM_AABB2 ' + BoolToStr(hit, '1', '0'));
 
-  // Russian UTF-8 <-> CP1251 roundtrip ("Привет, Дум2Д!")
+  // Cyrillic UTF-8 <-> Windows-1251 roundtrip byte vector
   utfSrc := #$D0#$9F#$D1#$80#$D0#$B8#$D0#$B2#$D0#$B5#$D1#$82 + ', ' + #$D0#$94#$D1#$83#$D0#$BC + '2' + #$D0#$94 + '!';
   winStr := utf2win(utfSrc);
   utfBack := win2utf(winStr);

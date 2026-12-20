@@ -194,7 +194,7 @@ class WsClient {
         }
         if (fin) {
           if (!this.checkRateLimit()) {
-            this.sendJson({ type: 'error', message: 'Превышен лимит сообщений сигналинга.' });
+            this.sendJson({ type: 'error', message: 'Signaling message rate limit exceeded.' });
             this.close(1008);
             return;
           }
@@ -221,7 +221,7 @@ class WsClient {
           this.fragChunks = null;
           this.fragBytes = 0;
           if (!this.checkRateLimit()) {
-            this.sendJson({ type: 'error', message: 'Превышен лимит сообщений сигналинга.' });
+            this.sendJson({ type: 'error', message: 'Signaling message rate limit exceeded.' });
             this.close(1008);
             return;
           }
@@ -236,7 +236,7 @@ class WsClient {
     try {
       msg = JSON.parse(text);
     } catch {
-      this.sendJson({ type: 'error', message: 'Некорректный JSON.' });
+      this.sendJson({ type: 'error', message: 'Invalid JSON payload.' });
       return;
     }
     if (!msg || typeof msg !== 'object') return;
@@ -244,15 +244,15 @@ class WsClient {
     if (msg.type === 'create') {
       const code = typeof msg.room === 'string' ? msg.room.trim().toUpperCase() : '';
       if (!ROOM_CODE_REGEX.test(code)) {
-        this.sendJson({ type: 'error', message: 'Недопустимый код комнаты.' });
+        this.sendJson({ type: 'error', message: 'Invalid room code.' });
         return;
       }
       if (rooms.has(code)) {
-        this.sendJson({ type: 'error', message: `Комната ${code} уже занята.` });
+        this.sendJson({ type: 'error', message: `Room ${code} is already in use.` });
         return;
       }
       if (rooms.size >= MAX_ROOMS) {
-        this.sendJson({ type: 'error', message: 'Достигнут лимит активных комнат на сервере.' });
+        this.sendJson({ type: 'error', message: 'Maximum active room limit reached on server.' });
         return;
       }
       this.leaveRoom();
@@ -267,16 +267,16 @@ class WsClient {
     if (msg.type === 'join') {
       const code = typeof msg.room === 'string' ? msg.room.trim().toUpperCase() : '';
       if (!ROOM_CODE_REGEX.test(code)) {
-        this.sendJson({ type: 'error', message: 'Недопустимый код комнаты.' });
+        this.sendJson({ type: 'error', message: 'Invalid room code.' });
         return;
       }
       const room = rooms.get(code);
       if (!room) {
-        this.sendJson({ type: 'error', message: `Комната ${code} не найдена.` });
+        this.sendJson({ type: 'error', message: `Room ${code} not found.` });
         return;
       }
       if (room.peers.size >= MAX_PEERS_PER_ROOM) {
-        this.sendJson({ type: 'error', message: 'Комната заполнена.' });
+        this.sendJson({ type: 'error', message: 'Room is full.' });
         return;
       }
       this.leaveRoom();

@@ -56,7 +56,7 @@ const MAX_DECOMPRESSED_SDP_BYTES = 64 * 1024;
 
 async function gunzipBytes(input: Uint8Array): Promise<Uint8Array> {
   if (typeof DecompressionStream === 'undefined') {
-    throw new Error('Браузер не поддерживает DecompressionStream');
+    throw new Error('Browser does not support DecompressionStream');
   }
   const ds = new DecompressionStream('gzip');
   const writer = ds.writable.getWriter();
@@ -77,7 +77,7 @@ async function gunzipBytes(input: Uint8Array): Promise<Uint8Array> {
         total += value.byteLength;
         if (total > MAX_DECOMPRESSED_SDP_BYTES) {
           await reader.cancel();
-          const err = new Error('Превышен допустимый размер распакованного SDP-кода.') as Error & { code: string };
+          const err = new Error('Decompressed SDP payload exceeds maximum allowed size.') as Error & { code: string };
           err.code = 'SDP_TOO_LARGE';
           throw err;
         }
@@ -116,10 +116,10 @@ export async function encodeManualSdp(type: 'offer' | 'answer', sdp: string): Pr
 export async function decodeManualSdp(token: string): Promise<ManualSdpPacket> {
   const trimmed = token.trim().replace(/\s+/g, '');
   if (!trimmed || trimmed.length > MAX_MANUAL_TOKEN_LEN) {
-    throw new Error('Некорректный размер кода SDP.');
+    throw new Error('Invalid SDP code length.');
   }
   if (!trimmed.startsWith(MANUAL_SDP_PREFIX)) {
-    throw new Error('Неверный формат кода (ожидается префикс D2DF1:).');
+    throw new Error('Invalid code format (expected D2DF1: prefix).');
   }
 
   const body = trimmed.slice(MANUAL_SDP_PREFIX.length);
@@ -129,25 +129,25 @@ export async function decodeManualSdp(token: string): Promise<ManualSdpPacket> {
   } else if (body.startsWith('r:')) {
     rawBytes = base64UrlToBytes(body.slice(2));
   } else {
-    throw new Error('Неизвестный формат сжатия SDP.');
+    throw new Error('Unknown SDP compression format.');
   }
 
   let parsed: unknown;
   try {
     parsed = JSON.parse(textDecoder.decode(rawBytes));
   } catch {
-    throw new Error('Повреждённый JSON внутри SDP-кода.');
+    throw new Error('Corrupted JSON inside SDP code.');
   }
 
   if (!parsed || typeof parsed !== 'object') {
-    throw new Error('Некорректная структура SDP-кода.');
+    throw new Error('Invalid SDP code structure.');
   }
   const obj = parsed as Record<string, unknown>;
   if (obj.v !== 1 || (obj.t !== 'offer' && obj.t !== 'answer') || typeof obj.s !== 'string') {
-    throw new Error('Неподдерживаемая версия или тип SDP-кода.');
+    throw new Error('Unsupported SDP code version or type.');
   }
   if (!obj.s.startsWith('v=0') || obj.s.length > MAX_MANUAL_TOKEN_LEN) {
-    throw new Error('Содержимое SDP не прошло валидацию.');
+    throw new Error('SDP payload failed validation.');
   }
 
   return { v: 1, t: obj.t, s: obj.s };
@@ -176,16 +176,16 @@ export function generateRoomCode(length = 6): string {
 export function validateSignalingUrl(rawUrl: string): string {
   const trimmed = rawUrl.trim();
   if (!trimmed) {
-    throw new Error('Укажите адрес WebSocket-сервера сигналинга (ws:// или wss://).');
+    throw new Error('Enter a WebSocket signaling server URL (ws:// or wss://).');
   }
   let parsed: URL;
   try {
     parsed = new URL(trimmed);
   } catch {
-    throw new Error('Некорректный URL сервера сигналинга.');
+    throw new Error('Invalid signaling server URL.');
   }
   if (parsed.protocol !== 'ws:' && parsed.protocol !== 'wss:') {
-    throw new Error('Разрешены только схемы ws:// и wss://.');
+    throw new Error('Only ws:// and wss:// URL schemes are allowed.');
   }
   return parsed.toString();
 }
@@ -246,12 +246,12 @@ export class SignalingClient {
     const validUrl = validateSignalingUrl(url);
     const room = normalizeRoomCode(action.room);
     if (!isValidRoomCode(room)) {
-      throw new Error('Код комнаты должен содержать 4–12 латинских букв или цифр.');
+      throw new Error('Room code must be 4-12 alphanumeric characters.');
     }
 
     this.close();
     this.closedByUser = false;
-    this.setState('connecting', 'Подключение к серверу сигналинга...');
+    this.setState('connecting', 'Connecting to signaling server...');
 
     await new Promise<void>((resolve, reject) => {
       let settled = false;
@@ -262,7 +262,7 @@ export class SignalingClient {
         if (!settled) {
           settled = true;
           ws.close();
-          const msg = 'Превышено время ожидания ответа от сервера сигналинга.';
+          const msg = 'Timed out waiting for signaling server response.';
           this.setState('error', msg);
           reject(new Error(msg));
         }
@@ -279,7 +279,7 @@ export class SignalingClient {
 
       ws.addEventListener('error', () => {
         clearTimeout(timeoutId);
-        const msg = 'Не удалось подключиться к серверу сигналинга WebSocket.';
+        const msg = 'Failed to connect to WebSocket signaling server.';
         this.setState('error', msg);
         if (!settled) {
           settled = true;
@@ -295,7 +295,7 @@ export class SignalingClient {
           this.ws = null;
         }
         if (!this.closedByUser && this.state !== 'error') {
-          this.setState('disconnected', 'Соединение с сервером сигналинга закрыто.');
+          this.setState('disconnected', 'Signaling server connection closed.');
         }
       });
 

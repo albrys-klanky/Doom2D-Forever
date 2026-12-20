@@ -50,10 +50,10 @@ export class PwaController {
       registerSW({
         immediate: true,
         onOfflineReady: () => {
-          this.refs.onNotify('Приложение готово к работе офлайн');
+          this.refs.onNotify('App is ready for offline use');
         },
         onNeedRefresh: () => {
-          this.refs.onNotify('Доступно обновление — перезагрузите страницу');
+          this.refs.onNotify('Update available — reload the page');
         },
       });
     } catch {
@@ -72,12 +72,12 @@ export class PwaController {
       this.isInstalled = true;
       this.deferredPrompt = null;
       this.syncInstallButton();
-      this.refs.onNotify('Doom 2D Forever установлен как приложение');
+      this.refs.onNotify('Doom 2D Forever installed as an app');
     });
 
     window.addEventListener('online', () => {
       this.syncOnlineBanner();
-      this.refs.onNotify('Соединение восстановлено');
+      this.refs.onNotify('Connection restored');
     });
 
     window.addEventListener('offline', () => {
