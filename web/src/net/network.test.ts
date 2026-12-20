@@ -390,6 +390,8 @@ describe('AutoProxyPool (master server & public IPv4 bridge routing)', () => {
         return ws;
       },
       maxSessions: 2,
+      masterWaveSize: 1,
+      masterMaxLegs: 1,
     });
     router.setHostResolver((h) => pool.resolveHostname(h));
     router.setAutoProxyHandler((dst, port, src, payload) =>
@@ -494,6 +496,10 @@ describe('AutoProxyPool (master server & public IPv4 bridge routing)', () => {
         hedgeDelayMs: 200,
         maxHedgeLegs: 4,
         maxConcurrentHedgeLegs: 2,
+        masterWaveSize: 1,
+        masterWaveDelayMs: 200,
+        masterMaxLegs: 4,
+        masterMaxConcurrentLegs: 2,
         blockedTargetTtlMs: 5000,
       });
       router.setHostResolver((h) => pool.resolveHostname(h));
@@ -617,6 +623,74 @@ describe('AutoProxyPool (master server & public IPv4 bridge routing)', () => {
       expect(sockets).toHaveLength(3);
       expect(sockets[0].closed).toBe(true);
       expect(sockets[1].closed).toBe(true);
+
+      pool.dispose();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('launches parallel master waves immediately and rotates stale winner on new ENet CONNECT', () => {
+    vi.useFakeTimers();
+    try {
+      const sockets: FakeWs[] = [];
+      const router = new NetRouter();
+      const mem = new WebAssembly.Memory({ initial: 1 });
+      router.setMemory(mem);
+      const pool = new AutoProxyPool(router, {
+        bridgeUrl: 'wss://bridge.example/bridge',
+        wsFactory: () => {
+          const ws = new FakeWs();
+          sockets.push(ws);
+          return ws;
+        },
+        masterWaveSize: 4,
+        masterWaveDelayMs: 700,
+        masterMaxLegs: 12,
+        masterMaxConcurrentLegs: 8,
+      });
+      router.setHostResolver((h) => pool.resolveHostname(h));
+      router.setAutoProxyHandler((dst, port, src, payload) =>
+        pool.sendOutbound(dst, port, src, payload)
+      );
+
+      const vip = pool.resolveHostname('dfms.doom2d.org')!;
+      const connectPkt = new Uint8Array(52);
+      connectPkt[0] = 0x8f;
+      connectPkt[1] = 0xff; // peerID 0x0fff + sentTime flag
+      connectPkt[4] = 0x82; // ENET_PROTOCOL_COMMAND_CONNECT
+
+      // Wave 1 opens 4 parallel legs immediately at t=0.
+      expect(pool.sendOutbound(vip, 25665, 49152, connectPkt)).toBe(true);
+      expect(sockets).toHaveLength(4);
+      for (const ws of sockets) {
+        ws.triggerOpen();
+        ws.triggerJson({ type: 'proxy_opened', virtual_ip: '10.201.0.1' });
+      }
+
+      // If Wave 1 gets no reply, Wave 2 spawns 4 more legs at t=700ms (8 concurrent).
+      vi.advanceTimersByTime(700);
+      expect(sockets).toHaveLength(8);
+      for (let i = 4; i < 8; i++) {
+        sockets[i].triggerOpen();
+        sockets[i].triggerJson({ type: 'proxy_opened', virtual_ip: '10.201.0.1' });
+      }
+
+      // Leg 6 answers -> wins immediately, closes all other 7 legs, stops Wave 3.
+      sockets[6].triggerBinary(
+        encodeBridgeUdpFrame(ipv4ToBe('10.201.0.1')!, 25665, 49152, new Uint8Array([0x83, 0xff]))
+      );
+      for (let i = 0; i < 8; i++) {
+        expect(sockets[i].closed).toBe(i !== 6);
+      }
+      vi.advanceTimersByTime(1000);
+      expect(sockets).toHaveLength(8);
+
+      // Stale winner rotates on a new ENet CONNECT after >1500ms without RX.
+      vi.advanceTimersByTime(1000);
+      expect(pool.sendOutbound(vip, 25665, 49152, connectPkt)).toBe(true);
+      expect(sockets[6].closed).toBe(true);
+      expect(sockets).toHaveLength(12); // fresh 4-socket Wave 1
 
       pool.dispose();
     } finally {

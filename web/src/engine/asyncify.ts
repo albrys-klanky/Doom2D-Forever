@@ -181,15 +181,18 @@ export class AsyncifyRunner {
         timerId = window.setTimeout(finish, this.hostKeepAlive ? 32 : 120);
         this.wakeCancel = finish;
       } else if (ms === 0) {
-        const id = window.setTimeout(() => {
-          this.wakeCancel = null;
-          resolve();
-        }, 0);
-        this.wakeCancel = () => {
+        this.sleepingForPositiveMs = true;
+        let done = false;
+        const finish = () => {
+          if (done) return;
+          done = true;
+          this.sleepingForPositiveMs = false;
           clearTimeout(id);
           this.wakeCancel = null;
           resolve();
         };
+        const id = window.setTimeout(finish, 0);
+        this.wakeCancel = finish;
       } else {
         const clamped = Math.min(ms, 2000);
         this.sleepingForPositiveMs = true;

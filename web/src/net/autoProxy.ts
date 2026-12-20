@@ -29,7 +29,22 @@ const IDLE_TIMEOUT_MS = 30_000;
 const HEDGE_DELAY_MS = 350;
 const MAX_HEDGE_LEGS = 8;
 const MAX_CONCURRENT_HEDGE_LEGS = 3;
+const MASTER_WAVE_SIZE = 4;
+const MASTER_WAVE_DELAY_MS = 700;
+const MASTER_MAX_LEGS = 12;
+const MASTER_MAX_CONCURRENT_LEGS = 8;
+const STALE_WINNER_CONNECT_MS = 1500;
 const BLOCKED_TARGET_TTL_MS = 60_000;
+
+function isEnetConnectPacket(payload: Uint8Array): boolean {
+  if (payload.byteLength < 50) return false;
+  const rawHdr = (payload[0] << 8) | payload[1];
+  if ((rawHdr & 0x4000) !== 0) return false; // compressed flag unused by D2DF
+  if ((rawHdr & 0x0fff) !== 0x0fff) return false; // ENET_PROTOCOL_MAXIMUM_PEER_ID
+  const off = (rawHdr & 0x8000) !== 0 ? 4 : 2;
+  if (off >= payload.byteLength) return false;
+  return (payload[off] & 0x0f) === 2; // ENET_PROTOCOL_COMMAND_CONNECT
+}
 const MASTER_SUBNET_PREFIX = (10 | (202 << 8)) >>> 0;
 
 export function normalizeBridgeWsUrl(raw: string): string | null {
@@ -72,6 +87,10 @@ export interface AutoProxyOptions {
   hedgeDelayMs?: number;
   maxHedgeLegs?: number;
   maxConcurrentHedgeLegs?: number;
+  masterWaveSize?: number;
+  masterWaveDelayMs?: number;
+  masterMaxLegs?: number;
+  masterMaxConcurrentLegs?: number;
   blockedTargetTtlMs?: number;
 }
 
@@ -94,10 +113,16 @@ interface AutoProxySession {
   targetPort: number;
   dstHostBe: number;
   closed: boolean;
+  isMaster: boolean;
+  waveSize: number;
+  waveDelayMs: number;
+  maxLegs: number;
+  maxConcurrentLegs: number;
   legs: ProxyLeg[];
   winnerLeg: ProxyLeg | null;
   totalLegsSpawned: number;
   lastLegSpawnMs: number;
+  lastRxMs: number;
   lastInitialPacket: PendingPacket | null;
   hedgeTimer: ReturnType<typeof setTimeout> | null;
   lastActivityMs: number;
@@ -116,6 +141,10 @@ export class AutoProxyPool {
   private hedgeDelayMs: number;
   private maxHedgeLegs: number;
   private maxConcurrentHedgeLegs: number;
+  private masterWaveSize: number;
+  private masterWaveDelayMs: number;
+  private masterMaxLegs: number;
+  private masterMaxConcurrentLegs: number;
   private blockedTargetTtlMs: number;
 
   // Master / external hostname -> allocated virtual IPv4 in 10.202.0.1..254
@@ -140,6 +169,13 @@ export class AutoProxyPool {
     this.maxConcurrentHedgeLegs = Math.max(
       1,
       opts.maxConcurrentHedgeLegs ?? MAX_CONCURRENT_HEDGE_LEGS
+    );
+    this.masterWaveSize = Math.max(1, opts.masterWaveSize ?? MASTER_WAVE_SIZE);
+    this.masterWaveDelayMs = Math.max(0, opts.masterWaveDelayMs ?? MASTER_WAVE_DELAY_MS);
+    this.masterMaxLegs = Math.max(this.masterWaveSize, opts.masterMaxLegs ?? MASTER_MAX_LEGS);
+    this.masterMaxConcurrentLegs = Math.max(
+      this.masterWaveSize,
+      opts.masterMaxConcurrentLegs ?? MASTER_MAX_CONCURRENT_LEGS
     );
     this.blockedTargetTtlMs = Math.max(0, opts.blockedTargetTtlMs ?? BLOCKED_TARGET_TTL_MS);
   }
@@ -200,7 +236,9 @@ export class AutoProxyPool {
     }
 
     const dst = dstHostBe >>> 0;
-    let targetHost: string | null = this.vipToHost.get(dst) ?? null;
+    const mappedHost = this.vipToHost.get(dst) ?? null;
+    const isMaster = mappedHost !== null;
+    let targetHost: string | null = mappedHost;
     if (!targetHost) {
       if (!isPublicIpv4Be(dst)) {
         return false;
@@ -218,19 +256,23 @@ export class AutoProxyPool {
     }
 
     let session: AutoProxySession | null = this.sessions.get(key) ?? null;
-    if (
-      session &&
-      !session.closed &&
-      session.winnerLeg === null &&
-      session.totalLegsSpawned >= this.maxHedgeLegs &&
-      session.hedgeTimer === null &&
-      Date.now() - session.lastLegSpawnMs >= Math.max(1000, this.hedgeDelayMs * 2)
-    ) {
-      this.closeSession(session);
-      session = null;
+    if (session && !session.closed) {
+      const exhausted =
+        session.winnerLeg === null &&
+        session.totalLegsSpawned >= session.maxLegs &&
+        session.hedgeTimer === null &&
+        Date.now() - session.lastLegSpawnMs >= Math.max(1000, session.waveDelayMs * 2);
+      const staleWinnerReconnect =
+        session.winnerLeg !== null &&
+        isEnetConnectPacket(payload) &&
+        Date.now() - session.lastRxMs >= STALE_WINNER_CONNECT_MS;
+      if (exhausted || staleWinnerReconnect) {
+        this.closeSession(session);
+        session = null;
+      }
     }
     if (!session || session.closed) {
-      session = this.openSession(key, targetHost, port, dst);
+      session = this.openSession(key, targetHost, port, dst, isMaster);
       if (!session) return false;
     }
 
@@ -274,7 +316,8 @@ export class AutoProxyPool {
     key: string,
     targetHost: string,
     targetPort: number,
-    dstHostBe: number
+    dstHostBe: number,
+    isMaster: boolean
   ): AutoProxySession | null {
     if (!this.bridgeUrl) return null;
 
@@ -288,16 +331,29 @@ export class AutoProxyPool {
       if (oldest) this.closeSession(oldest);
     }
 
+    const waveSize = isMaster ? this.masterWaveSize : 1;
+    const waveDelayMs = isMaster ? this.masterWaveDelayMs : this.hedgeDelayMs;
+    const maxLegs = isMaster ? this.masterMaxLegs : this.maxHedgeLegs;
+    const maxConcurrentLegs = isMaster
+      ? this.masterMaxConcurrentLegs
+      : this.maxConcurrentHedgeLegs;
+
     const session: AutoProxySession = {
       key,
       targetHost,
       targetPort,
       dstHostBe: dstHostBe >>> 0,
       closed: false,
+      isMaster,
+      waveSize,
+      waveDelayMs,
+      maxLegs,
+      maxConcurrentLegs,
       legs: [],
       winnerLeg: null,
       totalLegsSpawned: 0,
       lastLegSpawnMs: 0,
+      lastRxMs: 0,
       lastInitialPacket: null,
       hedgeTimer: null,
       lastActivityMs: Date.now(),
@@ -307,8 +363,11 @@ export class AutoProxyPool {
     };
 
     this.sessions.set(key, session);
-    const firstLeg = this.spawnLeg(session);
-    if (!firstLeg) {
+    let openedAny = false;
+    for (let i = 0; i < waveSize && session.totalLegsSpawned < maxLegs; i++) {
+      if (this.spawnLeg(session)) openedAny = true;
+    }
+    if (!openedAny) {
       this.sessions.delete(key);
       return null;
     }
@@ -320,7 +379,7 @@ export class AutoProxyPool {
     if (!this.bridgeUrl || session.closed) return null;
 
     // Rotate oldest unanswered leg to keep concurrent sockets per target bounded.
-    while (!session.winnerLeg && session.legs.filter((l) => !l.closed).length >= this.maxConcurrentHedgeLegs) {
+    while (!session.winnerLeg && session.legs.filter((l) => !l.closed).length >= session.maxConcurrentLegs) {
       const oldestOpen = session.legs.find((l) => !l.closed);
       if (!oldestOpen) break;
       this.closeLeg(session, oldestOpen);
@@ -426,6 +485,7 @@ export class AutoProxyPool {
       }
 
       session.rxPackets++;
+      session.lastRxMs = Date.now();
       this.router.deliverIncoming(session.dstHostBe, session.targetPort, frame.dstPort, frame.payload);
     };
 
@@ -467,8 +527,8 @@ export class AutoProxyPool {
       session.closed ||
       session.winnerLeg !== null ||
       session.hedgeTimer !== null ||
-      this.hedgeDelayMs <= 0 ||
-      session.totalLegsSpawned >= this.maxHedgeLegs
+      session.waveDelayMs <= 0 ||
+      session.totalLegsSpawned >= session.maxLegs
     ) {
       return;
     }
@@ -477,22 +537,25 @@ export class AutoProxyPool {
       if (
         session.closed ||
         session.winnerLeg !== null ||
-        session.totalLegsSpawned >= this.maxHedgeLegs ||
+        session.totalLegsSpawned >= session.maxLegs ||
         !session.lastInitialPacket
       ) {
         return;
       }
-      const nextLeg = this.spawnLeg(session);
-      if (nextLeg) {
-        this.enqueueOnLeg(nextLeg, {
-          srcPort: session.lastInitialPacket.srcPort,
-          payload: session.lastInitialPacket.payload,
-        });
+      const count = Math.min(session.waveSize, session.maxLegs - session.totalLegsSpawned);
+      for (let i = 0; i < count; i++) {
+        const nextLeg = this.spawnLeg(session);
+        if (nextLeg) {
+          this.enqueueOnLeg(nextLeg, {
+            srcPort: session.lastInitialPacket.srcPort,
+            payload: session.lastInitialPacket.payload,
+          });
+        }
       }
-      if (session.totalLegsSpawned < this.maxHedgeLegs) {
+      if (session.totalLegsSpawned < session.maxLegs) {
         this.scheduleHedge(session);
       }
-    }, this.hedgeDelayMs);
+    }, session.waveDelayMs);
   }
 
   private clearHedgeTimer(session: AutoProxySession): void {
@@ -527,7 +590,7 @@ export class AutoProxyPool {
       /* ignore */
     }
     // Keep only active/winner legs referenced so long retry cycles do not grow the array.
-    if (session.legs.length > this.maxConcurrentHedgeLegs * 2) {
+    if (session.legs.length > session.maxConcurrentLegs * 2) {
       session.legs = session.legs.filter((l) => !l.closed || l === session.winnerLeg);
     }
   }
