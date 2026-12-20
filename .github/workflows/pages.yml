@@ -33,7 +33,7 @@ jobs:
             bash -lc "make -f Makefile.wasm wasm-web assets"
 
       - name: Setup Node.js 22
-        uses: actions/setup-node@249970729cb0ef3589644e289644e5dc5ba9c38 # v6.5.0
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
           node-version: "22"
           cache: npm
