@@ -112,6 +112,7 @@ export class Doom2DFRuntime {
   private runId = 0;
   private runPromise: Promise<void> | null = null;
   private cmdQueue: string[] = [];
+  private pendingPersistOps = new Set<Promise<void>>();
 
   constructor(canvas: HTMLCanvasElement, callbacks: RuntimeCallbacks = {}) {
     this.canvas = canvas;
@@ -278,7 +279,19 @@ export class Doom2DFRuntime {
     return manifest;
   }
 
-  async start(opts: { lang: 'Russian' | 'English'; execScript?: string }): Promise<void> {
+  private trackPersist(op: Promise<void>): void {
+    this.pendingPersistOps.add(op);
+    void op.finally(() => {
+      this.pendingPersistOps.delete(op);
+    });
+  }
+
+  async flushPersistence(): Promise<void> {
+    if (this.pendingPersistOps.size === 0) return;
+    await Promise.allSettled(Array.from(this.pendingPersistOps));
+  }
+
+  async start(opts: { lang?: 'Russian' | 'English'; execScript?: string } = {}): Promise<void> {
     const myRunId = ++this.runId;
     if (this.running || this.asyncify || this.runPromise) {
       await this.stopInternal(false);
@@ -295,23 +308,26 @@ export class Doom2DFRuntime {
       '--ro-dir',
       '/',
       '--con-stdout',
-      '--lang',
-      opts.lang,
+      ...(opts.lang ? ['--lang', opts.lang] : []),
       ...(opts.execScript ? ["-exec", "/scene.cfg"] : []),
     ];
 
     const vfs = new WasiVfs(args, ['HOME=/', 'LANG=C'], {
       onLog: (stream, line) => this.callbacks.onLog?.(stream, line),
       onPersistWrite: (path, bytes) => {
-        void putUserFile({
-          path,
-          bytes,
-          isCustomWad: false,
-          updatedAt: Date.now(),
-        }).then(() => this.callbacks.onUserDataChanged?.());
+        this.trackPersist(
+          putUserFile({
+            path,
+            bytes,
+            isCustomWad: false,
+            updatedAt: Date.now(),
+          }).then(() => this.callbacks.onUserDataChanged?.())
+        );
       },
       onPersistDelete: (path) => {
-        void deleteUserFile(path).then(() => this.callbacks.onUserDataChanged?.());
+        this.trackPersist(
+          deleteUserFile(path).then(() => this.callbacks.onUserDataChanged?.())
+        );
       },
     });
     if (opts.execScript) {
@@ -457,14 +473,18 @@ export class Doom2DFRuntime {
         .run(() => {
           this.inputHost.pollGamepads();
         })
-        .then(() => {
+        .then(async () => {
           if (myRunId !== this.runId) return;
           this.cleanupAfterExit();
+          await this.flushPersistence();
+          if (myRunId !== this.runId) return;
           this.callbacks.onStatus?.('stopped', 'Game exited.');
         })
-        .catch((err: unknown) => {
+        .catch(async (err: unknown) => {
           if (myRunId !== this.runId) return;
           this.cleanupAfterExit();
+          await this.flushPersistence();
+          if (myRunId !== this.runId) return;
           if (err instanceof WasiExit) {
             this.callbacks.onLog?.('stdout', `[WASI] Process exited with code ${err.code}`);
             this.callbacks.onStatus?.('stopped', `Game exited (code ${err.code}).`);
@@ -509,6 +529,7 @@ export class Doom2DFRuntime {
       }
     }
     this.cleanupAfterExit();
+    await this.flushPersistence();
     if (notify) {
       this.callbacks.onStatus?.('stopped');
     }

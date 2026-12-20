@@ -15,8 +15,8 @@ export default defineConfig({
       manifest: {
         id: './',
         lang: 'en',
-        name: 'Doom 2D Forever',
-        short_name: 'Doom2DF',
+        name: 'Web Doom 2D Forever',
+        short_name: 'WebDoom2DF',
         description: 'WebAssembly port of Doom 2D Forever with offline PWA mode, WebRTC P2P, and bridge crossplay.',
         theme_color: '#14181e',
         background_color: '#0d0f12',

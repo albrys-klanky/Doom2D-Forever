@@ -1,5 +1,5 @@
 // Multi-touch virtual gamepad overlay for mobile & tablet browsers.
-// Translates touch gestures directly into standard SDL2 scancodes via InputHost.
+// Translates touch gestures into Doom2DF virtual keys (VK_*) & standard SDL2 scancodes via InputHost.
 
 export type TouchMode = 'auto' | 'on' | 'off';
 
@@ -8,7 +8,7 @@ export interface TouchGamepadCallbacks {
   toggleTextInput: () => void;
 }
 
-const DPAD_KEYS = ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'] as const;
+const DPAD_KEYS = ['VK_LEFT', 'VK_RIGHT', 'VK_UP', 'VK_DOWN'] as const;
 type DpadKey = (typeof DPAD_KEYS)[number];
 
 export class TouchGamepadOverlay {
@@ -17,6 +17,7 @@ export class TouchGamepadOverlay {
   private mode: TouchMode;
   private engineRunning = false;
   private drawerOpen = false;
+  private touchSeen = false;
   private coarseQuery: MediaQueryList | null = null;
 
   private dpadEl!: HTMLElement;
@@ -32,6 +33,14 @@ export class TouchGamepadOverlay {
     if (typeof window.matchMedia === 'function') {
       this.coarseQuery = window.matchMedia('(pointer: coarse)');
       this.coarseQuery.addEventListener?.('change', () => this.syncVisibility());
+    }
+    if (typeof window.addEventListener === 'function') {
+      window.addEventListener('touchstart', () => {
+        if (!this.touchSeen) {
+          this.touchSeen = true;
+          this.syncVisibility();
+        }
+      }, { once: true, passive: true });
     }
 
     this.render();
@@ -61,7 +70,7 @@ export class TouchGamepadOverlay {
   isTouchDeviceDetected(): boolean {
     const coarse = this.coarseQuery?.matches ?? false;
     const touchPoints = typeof navigator !== 'undefined' ? navigator.maxTouchPoints > 0 : false;
-    return coarse || touchPoints;
+    return coarse || touchPoints || this.touchSeen;
   }
 
   shouldBeVisible(): boolean {
@@ -96,68 +105,68 @@ export class TouchGamepadOverlay {
 
   private render(): void {
     this.container.innerHTML = `
-      <!-- Top-right quick utility keys -->
-      <div class="pointer-events-auto absolute top-3 right-3 flex items-center gap-1.5 select-none" style="touch-action: none;">
-        <button data-touch-key="Escape" type="button"
-          class="touch-key-btn h-9 px-2.5 bg-[#0d0f12]/70 border border-[#3b4656]/80 text-[11px] font-mono-code font-semibold text-[#e2e8f0]">
+      <!-- Top-left compact utility keys (kept clear of the right-side player HUD) -->
+      <div id="touch-utility-bar" class="pointer-events-auto absolute top-2 left-2 flex items-center gap-1 select-none" style="touch-action: none;">
+        <button data-touch-key="Escape" type="button" aria-label="Menu / Escape"
+          class="touch-key-btn h-7 px-2 bg-[#0d0f12]/45 border border-[#475569]/60 text-[10px] font-mono-code font-semibold text-[#e2e8f0]">
           ESC
         </button>
-        <button data-touch-key="Enter" type="button"
-          class="touch-key-btn h-9 px-2.5 bg-[#0d0f12]/70 border border-[#3b4656]/80 text-[11px] font-mono-code font-semibold text-[#e2e8f0]">
-          ENTER
+        <button data-touch-key="Enter" type="button" aria-label="Confirm / Enter"
+          class="touch-key-btn h-7 px-2 bg-[#0d0f12]/45 border border-[#475569]/60 text-[10px] font-mono-code font-semibold text-[#e2e8f0]">
+          OK
         </button>
-        <button id="touch-btn-kbd" type="button"
-          class="h-9 px-2.5 bg-[#0d0f12]/70 border border-[#3b4656]/80 text-[11px] font-mono-code font-semibold text-[#cbd5e1]">
+        <button id="touch-btn-kbd" type="button" aria-label="Toggle Keyboard"
+          class="h-7 px-2 bg-[#0d0f12]/45 border border-[#475569]/60 text-[10px] font-mono-code font-semibold text-[#cbd5e1]">
           KEYB
         </button>
       </div>
 
-      <!-- Bottom-left multi-direction D-Pad with thumb sliding -->
+      <!-- Bottom-left compact multi-direction D-Pad with thumb sliding -->
       <div id="touch-dpad"
-        class="pointer-events-auto absolute bottom-5 left-5 w-36 h-36 select-none grid grid-cols-3 grid-rows-3 gap-1"
+        class="pointer-events-auto absolute bottom-2.5 left-2.5 w-28 h-28 sm:w-32 sm:h-32 select-none grid grid-cols-3 grid-rows-3 gap-0.5"
         style="touch-action: none;">
         <div></div>
-        <div data-dpad-dir="ArrowUp"
-          class="dpad-cell bg-[#0d0f12]/65 border border-[#3b4656]/80 flex items-center justify-center text-sm font-bold text-[#e2e8f0]">
+        <div data-dpad-dir="VK_UP"
+          class="dpad-cell bg-[#0d0f12]/35 border border-[#475569]/55 flex items-center justify-center text-xs font-bold text-[#e2e8f0]">
           ▲
         </div>
         <div></div>
-        <div data-dpad-dir="ArrowLeft"
-          class="dpad-cell bg-[#0d0f12]/65 border border-[#3b4656]/80 flex items-center justify-center text-sm font-bold text-[#e2e8f0]">
+        <div data-dpad-dir="VK_LEFT"
+          class="dpad-cell bg-[#0d0f12]/35 border border-[#475569]/55 flex items-center justify-center text-xs font-bold text-[#e2e8f0]">
           ◀
         </div>
-        <div class="bg-[#0d0f12]/40 border border-[#242b35]/60"></div>
-        <div data-dpad-dir="ArrowRight"
-          class="dpad-cell bg-[#0d0f12]/65 border border-[#3b4656]/80 flex items-center justify-center text-sm font-bold text-[#e2e8f0]">
+        <div class="bg-[#0d0f12]/20 border border-[#334155]/40"></div>
+        <div data-dpad-dir="VK_RIGHT"
+          class="dpad-cell bg-[#0d0f12]/35 border border-[#475569]/55 flex items-center justify-center text-xs font-bold text-[#e2e8f0]">
           ▶
         </div>
         <div></div>
-        <div data-dpad-dir="ArrowDown"
-          class="dpad-cell bg-[#0d0f12]/65 border border-[#3b4656]/80 flex items-center justify-center text-sm font-bold text-[#e2e8f0]">
+        <div data-dpad-dir="VK_DOWN"
+          class="dpad-cell bg-[#0d0f12]/35 border border-[#475569]/55 flex items-center justify-center text-xs font-bold text-[#e2e8f0]">
           ▼
         </div>
         <div></div>
       </div>
 
-      <!-- Bottom-right Doom 2D Forever action cluster -->
-      <div class="pointer-events-auto absolute bottom-5 right-5 flex flex-col items-end gap-2 select-none" style="touch-action: none;">
-        <div class="flex items-center gap-2">
-          <button data-touch-key="KeyQ" type="button"
-            class="touch-key-btn w-14 h-11 bg-[#0d0f12]/65 border border-[#3b4656]/80 text-[11px] font-mono-code font-semibold text-[#e2e8f0]">
+      <!-- Bottom-right compact Doom 2D Forever action cluster -->
+      <div id="touch-action-cluster" class="pointer-events-auto absolute bottom-2.5 right-2.5 flex flex-col items-end gap-1.5 select-none" style="touch-action: none;">
+        <div class="flex items-center gap-1.5">
+          <button data-touch-key="VK_NEXT" type="button" aria-label="Switch Weapon"
+            class="touch-key-btn w-11 h-8 sm:w-13 sm:h-9 bg-[#0d0f12]/35 border border-[#475569]/55 text-[10px] font-mono-code font-semibold text-[#e2e8f0]">
             WEAP
           </button>
-          <button data-touch-key="KeyE" type="button"
-            class="touch-key-btn w-14 h-11 bg-[#0d0f12]/65 border border-[#3b4656]/80 text-[11px] font-mono-code font-semibold text-[#e2e8f0]">
+          <button data-touch-key="VK_OPEN" type="button" aria-label="Use / Activate"
+            class="touch-key-btn w-11 h-8 sm:w-13 sm:h-9 bg-[#0d0f12]/35 border border-[#475569]/55 text-[10px] font-mono-code font-semibold text-[#e2e8f0]">
             USE
           </button>
         </div>
-        <div class="flex items-center gap-2.5">
-          <button data-touch-key="ControlLeft" data-primary="1" type="button"
-            class="touch-key-btn w-20 h-16 bg-[#e8482b]/35 border-2 border-[#e8482b]/85 text-xs font-display font-bold tracking-wider uppercase text-white">
+        <div class="flex items-center gap-2">
+          <button data-touch-key="VK_FIRE" data-primary="1" type="button" aria-label="Fire"
+            class="touch-key-btn w-14 h-12 sm:w-16 sm:h-14 bg-[#e8482b]/28 border-2 border-[#e8482b]/75 text-[11px] font-display font-bold tracking-wider uppercase text-white">
             FIRE
           </button>
-          <button data-touch-key="Space" type="button"
-            class="touch-key-btn w-20 h-16 bg-[#0d0f12]/70 border-2 border-[#475569]/85 text-xs font-display font-bold tracking-wider uppercase text-white">
+          <button data-touch-key="VK_JUMP" type="button" aria-label="Jump"
+            class="touch-key-btn w-14 h-12 sm:w-16 sm:h-14 bg-[#0d0f12]/40 border-2 border-[#475569]/65 text-[11px] font-display font-bold tracking-wider uppercase text-white">
             JUMP
           </button>
         </div>
@@ -167,13 +176,21 @@ export class TouchGamepadOverlay {
     this.dpadEl = this.container.querySelector<HTMLElement>('#touch-dpad')!;
   }
 
+  private safeCapture(el: Element, pointerId: number): void {
+    try {
+      el.setPointerCapture?.(pointerId);
+    } catch {
+      // Ignore synthetic PointerEvents without active native pointer id
+    }
+  }
+
   private bindEvents(): void {
     // D-Pad smooth multi-direction pointer capture
     this.dpadEl.addEventListener('pointerdown', (e) => {
       if (this.dpadPointerId !== null) return;
       e.preventDefault();
       this.dpadPointerId = e.pointerId;
-      this.dpadEl.setPointerCapture?.(e.pointerId);
+      this.safeCapture(this.dpadEl, e.pointerId);
       this.updateDpadFromPoint(e.clientX, e.clientY);
     });
 
@@ -191,6 +208,7 @@ export class TouchGamepadOverlay {
     };
     this.dpadEl.addEventListener('pointerup', endDpad);
     this.dpadEl.addEventListener('pointercancel', endDpad);
+    this.dpadEl.addEventListener('lostpointercapture', endDpad);
 
     // Action buttons (independent multi-touch pointers)
     this.container.querySelectorAll<HTMLButtonElement>('.touch-key-btn').forEach((btn) => {
@@ -199,7 +217,7 @@ export class TouchGamepadOverlay {
 
       btn.addEventListener('pointerdown', (e) => {
         e.preventDefault();
-        btn.setPointerCapture?.(e.pointerId);
+        this.safeCapture(btn, e.pointerId);
         if (!this.activeButtons.has(e.pointerId)) {
           let alreadyHeld = false;
           for (const active of this.activeButtons.values()) {
@@ -238,6 +256,7 @@ export class TouchGamepadOverlay {
 
       btn.addEventListener('pointerup', releaseBtn);
       btn.addEventListener('pointercancel', releaseBtn);
+      btn.addEventListener('lostpointercapture', releaseBtn);
     });
 
     // Virtual keyboard toggle
@@ -256,6 +275,7 @@ export class TouchGamepadOverlay {
 
   private updateDpadFromPoint(clientX: number, clientY: number): void {
     const rect = this.dpadEl.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return;
     const cx = rect.left + rect.width / 2;
     const cy = rect.top + rect.height / 2;
     const dx = (clientX - cx) / (rect.width / 2);
@@ -263,10 +283,10 @@ export class TouchGamepadOverlay {
 
     const next = new Set<DpadKey>();
     const deadzone = 0.22;
-    if (dx < -deadzone) next.add('ArrowLeft');
-    if (dx > deadzone) next.add('ArrowRight');
-    if (dy < -deadzone) next.add('ArrowUp');
-    if (dy > deadzone) next.add('ArrowDown');
+    if (dx < -deadzone) next.add('VK_LEFT');
+    if (dx > deadzone) next.add('VK_RIGHT');
+    if (dy < -deadzone) next.add('VK_UP');
+    if (dy > deadzone) next.add('VK_DOWN');
 
     this.setDpadKeys(next);
   }

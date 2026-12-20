@@ -113,6 +113,34 @@ export class NetworkLobbyController {
     return isValidRoomCode(this.joinRoomInput);
   }
 
+  resetToDefaults(): void {
+    this.activeMode = 'manual';
+    this.signalingUrl =
+      (import.meta.env.VITE_DEFAULT_SIGNALING_URL || '').trim() ||
+      `${window.location.protocol === 'https:' ? 'wss' : 'ws'}://${window.location.hostname || 'localhost'}:8787`;
+    this.bridgeUrl =
+      (import.meta.env.VITE_DEFAULT_BRIDGE_URL || '').trim() ||
+      `${window.location.protocol === 'https:' ? 'wss' : 'ws'}://${window.location.hostname || 'localhost'}:8788`;
+    this.bridgeTargetInput = '127.0.0.1:25666';
+    this.bridgePassword = '';
+    this.bridgeToken = '';
+    this.bridgeCertHash = '';
+    this.hybridHostEnabled = false;
+    this.iceServersRaw = 'stun:stun.l.google.com:19302\nstun:stun1.l.google.com:19302';
+    this.hostWad = 'doom2d.pk3';
+    this.hostMap = 'MAP01';
+    this.hostMode = 'DM';
+    this.hostName = 'Doom2DF Web';
+    this.joinRoomInput = '';
+    this.pendingManualPeerId = '';
+    this.pendingManualPeerIp = '';
+    this.manualOfferOut = '';
+    this.manualAnswerIn = '';
+    this.manualOfferIn = '';
+    this.manualAnswerOut = '';
+    this.runtime.getP2P().setIceServers(parseIceServerUrls(this.iceServersRaw));
+  }
+
   onSnapshot(snap: P2PSnapshot): void {
     this.lastSnapshot = snap;
   }
