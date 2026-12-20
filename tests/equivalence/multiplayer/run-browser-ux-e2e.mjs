@@ -421,7 +421,7 @@ async function startMockWsBridge(mockMasterPort) {
             continue;
           }
           if (msg.type === 'open_proxy') {
-            openedTargets.push(`${msg.target_host}:${msg.target_port}`);
+            openedTargets.push({ host: String(msg.target_host || ''), port: Number(msg.target_port || 0) });
             if (msg.target_host === 'dfms.doom2d.org' && Number(msg.target_port) === 25665) {
               targetPort = 25665;
               const resp = JSON.stringify({
@@ -593,6 +593,7 @@ class UxBrowser {
   }
 
   async pressKey(key, code, windowsVirtualKeyCode, holdMs = 80) {
+    await this.closeDrawer();
     await this.cdp('Input.dispatchKeyEvent', {
       type: 'keyDown',
       key,
@@ -611,7 +612,36 @@ class UxBrowser {
     await sleep(160);
   }
 
+  async openControlsLog() {
+    await this.eval(`(() => {
+      const drawer = document.querySelector('#side-drawer');
+      const open = drawer && !drawer.classList.contains('translate-x-full');
+      if (!open) {
+        const btn = document.querySelector('button[data-drawer="controls"]');
+        if (btn) btn.click();
+      } else {
+        const tab = document.querySelector('button[data-tab="controls"]');
+        if (tab) tab.click();
+      }
+      return true;
+    })()`);
+    await sleep(60);
+  }
+
+  async closeDrawer() {
+    await this.eval(`(() => {
+      const drawer = document.querySelector('#side-drawer');
+      if (drawer && !drawer.classList.contains('translate-x-full')) {
+        document.querySelector('#btn-close-drawer')?.click();
+      }
+      document.querySelector('#d2df-canvas')?.focus();
+      return true;
+    })()`);
+    await sleep(80);
+  }
+
   async getEngineLogs() {
+    await this.openControlsLog();
     const domLogs = await this.eval(
       `document.querySelector('#engine-log-box')?.textContent || ''`
     );
@@ -620,16 +650,21 @@ class UxBrowser {
 
   async waitForLog(predicate, timeoutMs, label) {
     const deadline = Date.now() + timeoutMs;
-    while (Date.now() < deadline) {
-      const text = await this.getEngineLogs();
-      if (predicate(text)) return text;
-      await sleep(250);
+    try {
+      while (Date.now() < deadline) {
+        const text = await this.getEngineLogs();
+        if (predicate(text)) return text;
+        await sleep(250);
+      }
+      const tail = (await this.getEngineLogs()).slice(-1800);
+      throw new Error(`[${this.name}] Timed out waiting for ${label}.\nLog tail:\n${tail}`);
+    } finally {
+      await this.closeDrawer();
     }
-    const tail = (await this.getEngineLogs()).slice(-1800);
-    throw new Error(`[${this.name}] Timed out waiting for ${label}.\nLog tail:\n${tail}`);
   }
 
   async captureCanvasStats() {
+    await this.closeDrawer();
     const shot = await this.cdp('Page.captureScreenshot', { format: 'png' });
     const img = decodePng(Buffer.from(shot.data, 'base64'));
     let nonBlack = 0;
@@ -659,6 +694,7 @@ class UxBrowser {
       60000,
       'engine main loop'
     );
+    await this.closeDrawer();
     await sleep(600);
   }
 
@@ -898,8 +934,8 @@ async function main() {
         'master server list reply'
       );
       assert.ok(
-        mockBridge.openedTargets.includes('dfms.doom2d.org:25665'),
-        `[U5] Bridge did not receive open_proxy for dfms.doom2d.org:25665 (got: ${mockBridge.openedTargets.join(', ')})`
+        mockBridge.openedTargets.some((t) => t.host === 'dfms.doom2d.org' && t.port === 25665),
+        `[U5] Bridge did not receive open_proxy for dfms.doom2d.org:25665 (got: ${mockBridge.openedTargets.map((t) => `${t.host}:${t.port}`).join(', ')})`
       );
       assert.ok(mockMaster.wasGetReceived(), '[U5] Mock master never received ENet NET_MMSG_GET');
       assert.ok(mockMaster.wasListReplied(), '[U5] Mock master never sent server list reply');
