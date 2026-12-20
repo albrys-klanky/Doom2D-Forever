@@ -4046,8 +4046,9 @@ end;
 
 procedure g_Menu_Reset();
 var
-  ex: Boolean;
+  ex, wasAskLang: Boolean;
 begin
+  wasAskLang := (g_ActiveWindow <> nil) and (g_ActiveWindow.Name = 'FirstLanguageMenu');
   g_GUI_SaveMenuPos();
   ex := g_GUI_Destroy();
 
@@ -4061,6 +4062,13 @@ begin
       g_Game_SetDebugMode();
 
     g_GUI_LoadMenuPos();
+    if wasAskLang and (g_ActiveWindow = nil) then
+    begin
+      if gAskLanguage then
+        g_Menu_AskLanguage()
+      else if (not gGameOn) and (gState = STATE_MENU) then
+        g_GUI_ShowWindow('MainMenu');
+    end;
   end;
 end;
 
