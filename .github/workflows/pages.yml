@@ -73,6 +73,9 @@ jobs:
       - name: Run Browser-to-Browser WebRTC P2P & Singleplayer E2E Suite
         run: node tests/equivalence/multiplayer/run-browser-p2p-e2e.mjs
 
+      - name: Run Real Browser-Interaction UX E2E Suite (Viewport, SP 1P/2P/Campaign, Server Browser)
+        run: node tests/equivalence/multiplayer/run-browser-ux-e2e.mjs
+
       - name: Upload GitHub Pages site artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

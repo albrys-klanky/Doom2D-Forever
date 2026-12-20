@@ -75,6 +75,10 @@ export class InputHost {
   private pixelScaleMode: 'auto' | '1x' | '2x' = 'auto';
   private canvasLogicalW = 960;
   private canvasLogicalH = 600;
+  private engineKnownW = 0;
+  private engineKnownH = 0;
+  private lastResizeChangeMs = 0;
+  private pendingResize = false;
 
   constructor(
     canvas: HTMLCanvasElement,
@@ -110,6 +114,14 @@ export class InputHost {
     return { width: this.canvasLogicalW, height: this.canvasLogicalH };
   }
 
+  markEngineSize(width: number, height: number): void {
+    if (width >= 1 && height >= 1) {
+      this.engineKnownW = Math.floor(width);
+      this.engineKnownH = Math.floor(height);
+      this.pendingResize = false;
+    }
+  }
+
   syncCanvasResolution(emitEvent: boolean): void {
     const parent = this.canvas.parentElement;
     const rect = parent ? parent.getBoundingClientRect() : this.canvas.getBoundingClientRect();
@@ -134,6 +146,9 @@ export class InputHost {
       this.canvas.height = targetH;
       if (emitEvent) {
         this.push(WEB_EV_RESIZE, targetW, targetH, 0);
+        this.engineKnownW = targetW;
+        this.engineKnownH = targetH;
+        this.pendingResize = false;
       }
     } else if (this.canvas.width !== targetW || this.canvas.height !== targetH) {
       this.canvas.width = targetW;
@@ -153,7 +168,11 @@ export class InputHost {
     window.addEventListener('gamepaddisconnected', this.boundGamepadDisconnected);
 
     if (typeof ResizeObserver !== 'undefined' && this.canvas.parentElement) {
-      this.resizeObserver = new ResizeObserver(() => this.syncCanvasResolution(true));
+      this.resizeObserver = new ResizeObserver(() => {
+        this.syncCanvasResolution(false);
+        this.lastResizeChangeMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+        this.pendingResize = true;
+      });
       this.resizeObserver.observe(this.canvas.parentElement);
     }
   }
@@ -286,6 +305,20 @@ export class InputHost {
     bPtr: number,
     cPtr: number
   ): number {
+    if (this.attached && this.engineKnownW > 0) {
+      this.syncCanvasResolution(false);
+      if (this.canvasLogicalW !== this.engineKnownW || this.canvasLogicalH !== this.engineKnownH) {
+        const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+        if (!this.pendingResize || now - this.lastResizeChangeMs >= 80) {
+          this.push(WEB_EV_RESIZE, this.canvasLogicalW, this.canvasLogicalH, 0);
+          this.engineKnownW = this.canvasLogicalW;
+          this.engineKnownH = this.canvasLogicalH;
+          this.pendingResize = false;
+        }
+      } else {
+        this.pendingResize = false;
+      }
+    }
     if (this.queue.length === 0) return 0;
     const ev = this.queue.shift()!;
     const dv = new DataView(memory.buffer);

@@ -3476,7 +3476,11 @@ begin
       else s := ConcatPaths([FSubPath, FItems[FIndex]]);
 
     if e_FindResource(FBaseList, s) then
-      Result := ExpandFileName(s)
+    begin
+      Result := ExpandFileName(s);
+      while (Length(Result) >= 2) and (Result[1] = '/') and (Result[2] = '/') do
+        Delete(Result, 1, 1);
+    end;
   end;
   e_LogWritefln('TGUIFileListBox.SelectedItem -> "%s"', [Result]);
 end;

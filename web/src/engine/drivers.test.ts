@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { InputHost, WEB_EV_BLUR, WEB_EV_KEYDOWN, WEB_EV_KEYUP, WEB_EV_TEXT } from './input';
+import { InputHost, WEB_EV_BLUR, WEB_EV_KEYDOWN, WEB_EV_KEYUP, WEB_EV_RESIZE, WEB_EV_TEXT } from './input';
 import { encodeCp1251, quoteConsoleArg } from './runtime';
 import { WebAudioHost } from './webaudio';
 
@@ -250,6 +250,81 @@ describe('WebAudioHost Async Decode Race Guard & Channel Controls', () => {
       audio.release();
     } finally {
       (globalThis as any).window = prevWin;
+    }
+  });
+});
+
+describe('InputHost Viewport Resize Synchronization', () => {
+  it('emits WEB_EV_RESIZE when canvas dimensions diverge from engine-known size and debounces ResizeObserver', () => {
+    let rectW = 1280;
+    let rectH = 668;
+    let observerCb: (() => void) | null = null;
+    let nowMs = 1000;
+
+    const prevWin = (globalThis as any).window;
+    const prevPerf = (globalThis as any).performance;
+    const prevRO = (globalThis as any).ResizeObserver;
+
+    (globalThis as any).window = {
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    };
+    (globalThis as any).performance = { now: () => nowMs };
+    (globalThis as any).ResizeObserver = class {
+      constructor(cb: () => void) { observerCb = cb; }
+      observe = vi.fn();
+      disconnect = vi.fn();
+    };
+
+    try {
+      const fakeCanvas = {
+        width: 720,
+        height: 424,
+        parentElement: {
+          getBoundingClientRect: () => ({ width: rectW, height: rectH }),
+        },
+        getBoundingClientRect: () => ({ width: rectW, height: rectH }),
+      } as unknown as HTMLCanvasElement;
+
+      const host = new InputHost(fakeCanvas);
+      const mem = new WebAssembly.Memory({ initial: 1 });
+      const dv = new DataView(mem.buffer);
+
+      host.attach();
+      // Before markEngineSize, no spurious resize event is emitted
+      expect(host.pollNextEvent(mem, 0, 4, 8, 12)).toBe(0);
+
+      // Engine reports stale 720x424 size while canvas parent is 1280x668
+      host.markEngineSize(720, 424);
+      expect(host.pollNextEvent(mem, 0, 4, 8, 12)).toBe(1);
+      expect(dv.getInt32(0, true)).toBe(WEB_EV_RESIZE);
+      expect(dv.getInt32(4, true)).toBe(1280);
+      expect(dv.getInt32(8, true)).toBe(668);
+
+      // Subsequent polls stay quiet when sizes match
+      expect(host.pollNextEvent(mem, 0, 4, 8, 12)).toBe(0);
+
+      // ResizeObserver updates canvas immediately but debounces engine resize event by 80ms
+      rectW = 1024;
+      rectH = 548;
+      observerCb?.();
+      expect(fakeCanvas.width).toBe(1024);
+      expect(fakeCanvas.height).toBe(548);
+      nowMs += 40;
+      expect(host.pollNextEvent(mem, 0, 4, 8, 12)).toBe(0);
+
+      nowMs += 50;
+      expect(host.pollNextEvent(mem, 0, 4, 8, 12)).toBe(1);
+      expect(dv.getInt32(0, true)).toBe(WEB_EV_RESIZE);
+      expect(dv.getInt32(4, true)).toBe(1024);
+      expect(dv.getInt32(8, true)).toBe(548);
+      expect(host.pollNextEvent(mem, 0, 4, 8, 12)).toBe(0);
+
+      host.detach();
+    } finally {
+      (globalThis as any).window = prevWin;
+      (globalThis as any).performance = prevPerf;
+      (globalThis as any).ResizeObserver = prevRO;
     }
   });
 });

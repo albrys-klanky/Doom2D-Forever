@@ -685,6 +685,7 @@ export class NetworkLobbyController {
     bridgeUrlIn?.addEventListener('input', () => {
       this.bridgeUrl = bridgeUrlIn.value.trim();
       localStorage.setItem('d2df_bridge_url', this.bridgeUrl);
+      this.runtime.getAutoProxy().setBridgeUrl(this.bridgeUrl);
     });
 
     const bridgeTargetIn = container.querySelector<HTMLInputElement>('#net-bridge-target');

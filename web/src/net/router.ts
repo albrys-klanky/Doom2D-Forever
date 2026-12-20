@@ -41,6 +41,19 @@ export const VIRTUAL_HOST_IP_BE = ipv4ToBe(VIRTUAL_HOST_IP)!;
 export const LOOPBACK_IP_BE = ipv4ToBe('127.0.0.1')!;
 export const BROADCAST_IP_BE = 0xffffffff;
 
+/** Returns true only for globally routable unicast IPv4 addresses (blocks loopback/RFC1918/multicast). */
+export function isPublicIpv4Be(hostBe: number): boolean {
+  const h = hostBe >>> 0;
+  const a = h & 0xff;
+  const b = (h >>> 8) & 0xff;
+  if (a === 0 || a === 10 || a === 127 || a >= 224) return false;
+  if (a === 169 && b === 254) return false;
+  if (a === 172 && b >= 16 && b <= 31) return false;
+  if (a === 192 && b === 168) return false;
+  if (a === 100 && b >= 64 && b <= 127) return false;
+  return true;
+}
+
 /**
  * Encapsulates a raw ENet UDP datagram with a 4-byte port header [srcPort_be16, dstPort_be16]
  * for transport over an unordered, unreliable RTCDataChannel.
@@ -109,7 +122,8 @@ export class NetRouter {
   private localIpBe: number = LOOPBACK_IP_BE;
 
   private p2pHandler: OutboundRouteHandler | null = null;
-  private bridgeHandler: OutboundRouteHandler | null = null; // Reserved for Stage 3 (10.201.0.0/16, 10.202.0.0/16)
+  private bridgeHandler: OutboundRouteHandler | null = null; // Explicit BridgeClient (10.201.0.0/16)
+  private autoProxyHandler: OutboundRouteHandler | null = null; // Automatic bridge pool (10.202.0.0/16 & public IPv4)
   private externalResolver: HostResolverHandler | null = null;
   private onIncomingWake: (() => void) | null = null;
 
@@ -142,6 +156,14 @@ export class NetRouter {
    */
   setBridgeHandler(handler: OutboundRouteHandler | null): void {
     this.bridgeHandler = handler;
+  }
+
+  /**
+   * Automatic multi-target d2df-bridge proxy pool handler for master server
+   * discovery (10.202.0.0/16) and public IPv4 game servers picked in-game.
+   */
+  setAutoProxyHandler(handler: OutboundRouteHandler | null): void {
+    this.autoProxyHandler = handler;
   }
 
   setHostResolver(resolver: HostResolverHandler | null): void {
@@ -225,10 +247,16 @@ export class NetRouter {
     return true;
   }
 
-  private isBridgeSubnet(hostBe: number): boolean {
+  private isManualBridgeSubnet(hostBe: number): boolean {
     const a = hostBe & 0xff;
     const b = (hostBe >>> 8) & 0xff;
-    return a === 10 && (b === 201 || b === 202);
+    return a === 10 && b === 201;
+  }
+
+  private isMasterProxySubnet(hostBe: number): boolean {
+    const a = hostBe & 0xff;
+    const b = (hostBe >>> 8) & 0xff;
+    return a === 10 && b === 202;
   }
 
   private isP2PSubnet(hostBe: number): boolean {
@@ -255,10 +283,24 @@ export class NetRouter {
       return payload.byteLength;
     }
 
-    // 2. Stage 3 Bridge reserved subnets (10.201.0.0/16 & 10.202.0.0/16)
-    if (this.isBridgeSubnet(dst)) {
+    // 2a. Master / external hostname auto-proxy subnet (10.202.0.0/16)
+    if (this.isMasterProxySubnet(dst)) {
+      if (this.autoProxyHandler?.(dst, port, srcPort, payload)) {
+        return payload.byteLength;
+      }
       if (this.bridgeHandler) {
         this.bridgeHandler(dst, port, srcPort, payload);
+      }
+      return payload.byteLength;
+    }
+
+    // 2b. Explicit Stage 3 Bridge subnet (10.201.0.0/16)
+    if (this.isManualBridgeSubnet(dst)) {
+      if (this.bridgeHandler?.(dst, port, srcPort, payload)) {
+        return payload.byteLength;
+      }
+      if (this.autoProxyHandler) {
+        this.autoProxyHandler(dst, port, srcPort, payload);
       }
       return payload.byteLength;
     }
@@ -268,6 +310,12 @@ export class NetRouter {
       if (this.p2pHandler) {
         this.p2pHandler(dst, port, srcPort, payload);
       }
+      return payload.byteLength;
+    }
+
+    // 4. Globally routable IPv4 game servers (e.g. selected from in-game Server Browser)
+    if (isPublicIpv4Be(dst) && this.autoProxyHandler) {
+      this.autoProxyHandler(dst, port, srcPort, payload);
       return payload.byteLength;
     }
 

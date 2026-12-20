@@ -8,6 +8,7 @@ import {
   BridgeClient,
   type BridgeSnapshot,
 } from '../net/bridge';
+import { AutoProxyPool } from '../net/autoProxy';
 import { DEFAULT_GAME_PORT, ipv4ToBe, NetRouter, VIRTUAL_HOST_IP } from '../net/router';
 import { P2PNetworkManager, type P2PSnapshot } from '../net/webrtc';
 import { deleteUserFile, putUserFile } from '../wasi/idb';
@@ -103,6 +104,7 @@ export class Doom2DFRuntime {
   private netRouter: NetRouter;
   private p2p: P2PNetworkManager;
   private bridge: BridgeClient;
+  private autoProxy: AutoProxyPool;
   private asyncify: AsyncifyRunner | null = null;
   private compiledModule: WebAssembly.Module | null = null;
   private startPerfTime = 0;
@@ -138,6 +140,19 @@ export class Doom2DFRuntime {
         this.callbacks.onBridgeError?.(msg);
       },
     });
+    const storedBridgeUrl =
+      typeof localStorage !== 'undefined' ? localStorage.getItem('d2df_bridge_url') : null;
+    const defaultBridgeUrl = (storedBridgeUrl || import.meta.env.VITE_DEFAULT_BRIDGE_URL || '').trim();
+    this.autoProxy = new AutoProxyPool(this.netRouter, {
+      bridgeUrl: defaultBridgeUrl || undefined,
+      onError: (msg) => {
+        this.callbacks.onLog?.('stderr', `[AutoProxy] ${msg}`);
+      },
+    });
+    this.netRouter.setHostResolver((name) => this.autoProxy.resolveHostname(name));
+    this.netRouter.setAutoProxyHandler((dst, port, src, payload) =>
+      this.autoProxy.sendOutbound(dst, port, src, payload)
+    );
     this.inputHost = new InputHost(canvas, {
       onUnlockAudio: () => this.audioHost.unlock(),
       onGamepadChange: (count) => this.callbacks.onGamepadChange?.(count),
@@ -172,6 +187,10 @@ export class Doom2DFRuntime {
 
   getBridge(): BridgeClient {
     return this.bridge;
+  }
+
+  getAutoProxy(): AutoProxyPool {
+    return this.autoProxy;
   }
 
   isRunning(): boolean {
@@ -357,6 +376,7 @@ export class Doom2DFRuntime {
           if (w >= 320 && h >= 200) {
             this.canvas.width = w;
             this.canvas.height = h;
+            this.inputHost.markEngineSize(w, h);
           }
           if (fullscreen !== 0 && !document.fullscreenElement) {
             void this.canvas.parentElement?.requestFullscreen?.().catch(() => {});
@@ -369,6 +389,7 @@ export class Doom2DFRuntime {
           if (!wasmMemory) return;
           this.inputHost.syncCanvasResolution(false);
           const { width, height } = this.inputHost.getCanvasSize();
+          this.inputHost.markEngineSize(width, height);
           const dv = new DataView(wasmMemory.buffer);
           if (wPtr) dv.setInt32(wPtr, width, true);
           if (hPtr) dv.setInt32(hPtr, height, true);
@@ -496,6 +517,7 @@ export class Doom2DFRuntime {
   private cleanupAfterExit(): void {
     this.running = false;
     this.cmdQueue.length = 0;
+    this.autoProxy.closeAllSessions();
     this.netRouter.setOnIncomingWake(null);
     this.netRouter.clearSockets();
     this.inputHost.detach();

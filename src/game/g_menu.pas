@@ -901,7 +901,15 @@ begin
     WAD := TGUIFileListBox(GetControl('lsWAD')).SelectedItem();
     TwoPlayers := TGUISwitch(GetControl('swPlayers')).ItemIndex = 1;
   end;
+  if WAD = '' then
+  begin
+    e_WriteLog('Cannot start campaign: no megawad selected', TMsgType.Warning);
+    g_Console_Add('ERROR: no megawad selected', True);
+    Exit;
+  end;
   WAD := e_FindWadRel(MegawadDirs, WAD);
+  while (Length(WAD) >= 2) and (WAD[1] = '/') and (WAD[2] = '/') do
+    Delete(WAD, 1, 1);
 
   if TwoPlayers then
     n := 2
@@ -1379,16 +1387,34 @@ begin
 end;
 
 procedure ProcSinglePlayer (n: Integer);
-  var wad, map: AnsiString;
+  var wad, altWad, map: AnsiString;
+      found: Boolean;
 begin
   assert(n >= 1);
   wad := g_ExtractWadName(gDefaultMegawadStart);
   map := g_ExtractFilePathName(gDefaultMegawadStart);
-  if e_FindResource(AllMapDirs, wad) then
+  found := e_FindResource(AllMapDirs, wad);
+  if (not found) and (LowerCase(ExtractFileExt(wad)) = '.wad') then
+  begin
+    altWad := ChangeFileExt(wad, '.pk3');
+    if e_FindResource(AllMapDirs, altWad) then
+    begin
+      wad := altWad;
+      found := True;
+    end;
+  end;
+  if found then
   begin
     wad := ExpandFileName(wad);
-    g_Game_StartSingle(wad + ':\' + map, n > 1, n)
+    while (Length(wad) >= 2) and (wad[1] = '/') and (wad[2] = '/') do
+      Delete(wad, 1, 1);
+    g_Game_StartSingle(wad + ':\' + map, n > 1, n);
   end
+  else
+  begin
+    e_LogWritefln('Cannot start singleplayer: megawad "%s" not found', [wad]);
+    g_Console_Add(Format('ERROR: megawad "%s" not found', [wad]), True);
+  end;
 end;
 
 procedure ProcSingle1Player;

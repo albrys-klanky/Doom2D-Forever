@@ -47,6 +47,7 @@ function  web_sys_poll_cmd(buf: PAnsiChar; maxLen: cint): cint; cdecl; external 
 
 var
   webWindowInited: Boolean = False;
+  webSizeApplied: Boolean = False;
   webQuitRequested: Boolean = False;
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -55,6 +56,8 @@ procedure UpdateSize (w, h: Integer);
 begin
   if w < 1 then w := 1;
   if h < 1 then h := 1;
+  if webSizeApplied and (w = gWinSizeX) and (h = gWinSizeY) then
+    Exit;
 
   gWinSizeX := w;
   gWinSizeY := h;
@@ -84,6 +87,7 @@ begin
   g_Game_SetupScreenSize();
   g_Menu_Reset();
   g_Game_ClearLoading();
+  webSizeApplied := True;
 end;
 
 procedure HandleWebKey (scancode: Integer; down, isRepeat: Boolean);
@@ -352,5 +356,6 @@ begin
     nogl_Quit();
   {$ENDIF}
   webWindowInited := False;
+  webSizeApplied := False;
   web_sys_final();
 end;

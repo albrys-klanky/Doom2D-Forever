@@ -11,10 +11,16 @@ import {
   validateBridgeUrl,
 } from './bridge';
 import {
+  AutoProxyPool,
+  normalizeBridgeWsUrl,
+  type AutoProxyWebSocketLike,
+} from './autoProxy';
+import {
   beToIpv4,
   decodeUdpFrame,
   encodeUdpFrame,
   ipv4ToBe,
+  isPublicIpv4Be,
   NetRouter,
   VIRTUAL_HOST_IP,
 } from './router';
@@ -307,5 +313,165 @@ describe('Live scripts/signaling-server.mjs Integration', () => {
         });
       }
     }
+  });
+});
+
+describe('AutoProxyPool (master server & public IPv4 bridge routing)', () => {
+  class FakeWs implements AutoProxyWebSocketLike {
+    binaryType = 'arraybuffer';
+    readyState = 1;
+    sent: Array<string | Uint8Array> = [];
+    closed = false;
+    onopen: ((ev: unknown) => void) | null = null;
+    onmessage: ((ev: { data: unknown }) => void) | null = null;
+    onerror: ((ev: unknown) => void) | null = null;
+    onclose: ((ev: unknown) => void) | null = null;
+    send(data: string | ArrayBuffer | Uint8Array): void {
+      if (typeof data === 'string') {
+        this.sent.push(data);
+      } else {
+        this.sent.push(data instanceof Uint8Array ? data.slice() : new Uint8Array(data));
+      }
+    }
+    close(): void {
+      this.closed = true;
+    }
+    triggerOpen(): void {
+      this.onopen?.({});
+    }
+    triggerJson(obj: Record<string, unknown>): void {
+      this.onmessage?.({ data: JSON.stringify(obj) });
+    }
+    triggerBinary(bytes: Uint8Array): void {
+      this.onmessage?.({ data: bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) });
+    }
+  }
+
+  it('classifies globally routable IPv4 addresses accurately', () => {
+    expect(isPublicIpv4Be(ipv4ToBe('46.30.41.71')!)).toBe(true);
+    expect(isPublicIpv4Be(ipv4ToBe('89.179.73.123')!)).toBe(true);
+    expect(isPublicIpv4Be(ipv4ToBe('1.1.1.1')!)).toBe(true);
+
+    for (const blocked of [
+      '0.0.0.0',
+      '10.200.0.1',
+      '10.201.0.1',
+      '10.202.0.1',
+      '100.64.0.1',
+      '127.0.0.1',
+      '169.254.1.1',
+      '172.16.0.1',
+      '192.168.1.1',
+      '224.0.0.1',
+      '255.255.255.255',
+    ]) {
+      expect(isPublicIpv4Be(ipv4ToBe(blocked)!)).toBe(false);
+    }
+  });
+
+  it('normalizes bridge URLs to ws/wss and rejects invalid schemes', () => {
+    expect(normalizeBridgeWsUrl('https://example.com/bridge')).toBe('wss://example.com/bridge');
+    expect(normalizeBridgeWsUrl('http://127.0.0.1:8080/bridge')).toBe('ws://127.0.0.1:8080/bridge');
+    expect(normalizeBridgeWsUrl('wss://example.com/bridge')).toBe('wss://example.com/bridge');
+    expect(normalizeBridgeWsUrl('ftp://example.com/bridge')).toBeNull();
+    expect(normalizeBridgeWsUrl('')).toBeNull();
+  });
+
+  it('allocates 10.202.0.x VIPs, buffers packets before proxy_opened, and relays framed UDP', () => {
+    const sockets: FakeWs[] = [];
+    const router = new NetRouter();
+    const mem = new WebAssembly.Memory({ initial: 1 });
+    router.setMemory(mem);
+    const pool = new AutoProxyPool(router, {
+      bridgeUrl: 'wss://bridge.example/bridge',
+      wsFactory: () => {
+        const ws = new FakeWs();
+        sockets.push(ws);
+        return ws;
+      },
+      maxSessions: 2,
+    });
+    router.setHostResolver((h) => pool.resolveHostname(h));
+    router.setAutoProxyHandler((dst, port, src, payload) =>
+      pool.sendOutbound(dst, port, src, payload)
+    );
+
+    const imp = router.createImports() as Record<string, (...args: number[]) => number>;
+    const fd = imp.net_socket_create(2);
+    expect(imp.net_socket_bind(fd, 0, 50123)).toBe(0);
+
+    // Resolve master hostname synchronously into 10.202.0.0/16
+    const dv = new DataView(mem.buffer);
+    new Uint8Array(mem.buffer).set(Buffer.from('dfms.doom2d.org\0'), 16);
+    expect(imp.net_resolve_host(16, 64)).toBe(0);
+    const vipBe = dv.getUint32(64, true);
+    expect(beToIpv4(vipBe)).toBe('10.202.0.1');
+    // Cached lookup returns identical VIP
+    expect(pool.resolveHostname('DFMS.DOOM2D.ORG')).toBe(vipBe);
+
+    // Send first ENet packet before WS finishes opening
+    new Uint8Array(mem.buffer).set([0xde, 0xad, 0xbe, 0xef], 128);
+    expect(imp.net_socket_send(fd, vipBe, 25665, 128, 4)).toBe(4);
+    expect(sockets).toHaveLength(1);
+    expect(sockets[0].sent).toHaveLength(0);
+
+    // WS opens -> sends open_proxy control JSON
+    sockets[0].triggerOpen();
+    expect(JSON.parse(String(sockets[0].sent[0]))).toEqual({
+      type: 'open_proxy',
+      target_host: 'dfms.doom2d.org',
+      target_port: 25665,
+    });
+
+    // Bridge responds with proxy_opened -> buffered packet flushes with 10-byte header
+    sockets[0].triggerJson({ type: 'proxy_opened', virtual_ip: '10.201.0.7' });
+    expect(sockets[0].sent).toHaveLength(2);
+    const flushed = decodeBridgeUdpFrame(sockets[0].sent[1] as Uint8Array);
+    expect(flushed).not.toBeNull();
+    expect(beToIpv4(flushed!.peerIpBe)).toBe('10.201.0.7');
+    expect(flushed!.srcPort).toBe(50123);
+    expect(flushed!.dstPort).toBe(25665);
+    expect(Array.from(flushed!.payload)).toEqual([0xde, 0xad, 0xbe, 0xef]);
+
+    // Inbound response from bridge is mapped back to virtual master IP (10.202.0.1:25665)
+    const reply = encodeBridgeUdpFrame(
+      ipv4ToBe('10.201.0.7')!,
+      25665,
+      50123,
+      new Uint8Array([1, 2, 3])
+    );
+    sockets[0].triggerBinary(reply);
+    expect(imp.net_socket_poll(fd) & 1).toBe(1);
+    const got = imp.net_socket_receive(fd, 80, 84, 256, 64);
+    expect(got).toBe(3);
+    expect(dv.getUint32(80, true)).toBe(vipBe);
+    expect(dv.getUint32(84, true)).toBe(25665);
+    expect(Array.from(new Uint8Array(mem.buffer, 256, 3))).toEqual([1, 2, 3]);
+
+    // RFC1918 and loopback addresses are rejected by AutoProxyPool
+    expect(pool.sendOutbound(ipv4ToBe('192.168.1.5')!, 25666, 50123, new Uint8Array([1]))).toBe(false);
+    expect(pool.sendOutbound(ipv4ToBe('127.0.0.1')!, 25666, 50123, new Uint8Array([1]))).toBe(false);
+    expect(sockets).toHaveLength(1);
+
+    // Public IPv4 target routes directly through NetRouter -> AutoProxyPool
+    expect(imp.net_socket_send(fd, ipv4ToBe('89.179.73.123')!, 25666, 128, 4)).toBe(4);
+    expect(sockets).toHaveLength(2);
+    sockets[1].triggerOpen();
+    expect(JSON.parse(String(sockets[1].sent[0]))).toEqual({
+      type: 'open_proxy',
+      target_host: '89.179.73.123',
+      target_port: 25666,
+    });
+
+    // Session cap (maxSessions=2) evicts oldest session on 3rd distinct target
+    expect(pool.sendOutbound(ipv4ToBe('46.30.41.71')!, 25665, 50123, new Uint8Array([9]))).toBe(true);
+    expect(sockets).toHaveLength(3);
+    expect(sockets[0].closed).toBe(true);
+    expect(pool.getStats().activeSessions).toBe(2);
+
+    pool.dispose();
+    expect(pool.getStats().activeSessions).toBe(0);
+    expect(sockets[1].closed).toBe(true);
+    expect(sockets[2].closed).toBe(true);
   });
 });
