@@ -55,7 +55,7 @@ if [ "$SKIP_APT" != "1" ] && command -v apt-get >/dev/null 2>&1; then
   apt-get update -qq
   apt-get install -y -qq --no-install-recommends \
     fp-compiler fp-units-rtl fp-units-base fp-units-fcl fp-utils \
-    libenet-dev wabt xz-utils bzip2 ca-certificates curl git make python3
+    gcc libc6-dev libenet-dev wabt xz-utils bzip2 ca-certificates curl git make python3
   rm -rf /var/lib/apt/lists/*
 fi
 

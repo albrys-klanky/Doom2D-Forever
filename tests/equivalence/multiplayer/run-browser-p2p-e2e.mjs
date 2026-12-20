@@ -350,8 +350,8 @@ async function main() {
     if (!webUrl) {
       assert.ok(
         fs.existsSync(path.join(WEB_DIST_DIR, 'index.html')) &&
-        fs.existsSync(path.join(WEB_DIST_DIR, 'Doom2DF.wasm')),
-        `Built web/dist with Doom2DF.wasm not found at ${WEB_DIST_DIR}. Run 'make -f Makefile.wasm web-build' or set WEB_URL.`
+        fs.existsSync(path.join(WEB_DIST_DIR, 'doom2df.wasm')),
+        `Built web/dist with doom2df.wasm not found at ${WEB_DIST_DIR}. Run 'make -f Makefile.wasm web-build' or set WEB_URL.`
       );
       webServer = await startStaticWebServer(WEB_DIST_DIR);
       webUrl = webServer.baseUrl;
