@@ -127,14 +127,14 @@ fi
 
 # 2. Build & install headless native Doom2DF-server binary
 if [[ ${SKIP_SERVER_BUILD} -eq 0 ]]; then
-  if ! command -v fpc >/dev/null 2>&1 || ! ldconfig -p 2>/dev/null | grep -q 'libenet\.so'; then
+  if ! command -v fpc >/dev/null 2>&1 || ! command -v make >/dev/null 2>&1 || ! command -v ld >/dev/null 2>&1 || ! ldconfig -p 2>/dev/null | grep -q 'libenet\.so'; then
     if command -v apt-get >/dev/null 2>&1; then
-      echo "==> Installing Free Pascal & libenet build dependencies..."
-      apt-get update -qq
-      apt-get install -y -qq --no-install-recommends \
-        fp-compiler fp-units-rtl fp-units-base fp-units-fcl fp-utils libenet-dev git python3
+      echo "==> Installing Free Pascal, make, binutils, and libenet build dependencies..."
+      DEBIAN_FRONTEND=noninteractive apt-get update -qq
+      DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
+        fp-compiler fp-units-rtl fp-units-base fp-units-fcl fp-utils libenet-dev make binutils git python3
     else
-      echo "ERROR: fpc or libenet-dev is missing and apt-get is unavailable. Install them or pass --skip-server-build." >&2
+      echo "ERROR: fpc, make, ld, or libenet-dev is missing and apt-get is unavailable. Install them or pass --skip-server-build." >&2
       exit 1
     fi
   fi
