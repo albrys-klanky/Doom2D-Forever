@@ -1,0 +1,55 @@
+[Unit]
+Description=Doom 2D Forever Hybrid Dedicated Game Server (Native + Web Crossplay)
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=60
+StartLimitBurst=5
+
+[Service]
+Type=simple
+# Dedicated unprivileged user distinct from `d2df` (d2df-bridge).
+# Running under its own UID ensures outbound/inbound game server traffic
+# bypasses any per-UID WARP policy routing or nftables killswitch configured
+# for `d2df-bridge`, so native clients and master servers see the real VPS IP.
+User=d2df-server
+Group=d2df-server
+WorkingDirectory=/var/lib/d2df-server
+ExecStart=/usr/local/bin/Doom2DF-server \
+  --ro-dir /usr/local/share/d2df-server \
+  --rw-dir /var/lib/d2df-server \
+  --con-stdout \
+  --safe-log \
+  --log-file /var/lib/d2df-server/server.log \
+  -exec /etc/d2df-server/server.cfg
+
+Restart=on-failure
+RestartSec=5
+StandardInput=null
+
+# Filesystem & privilege hardening
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+RestrictNamespaces=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+LockPersonality=true
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictAddressFamilies=AF_INET AF_UNIX
+SystemCallArchitectures=native
+ReadWritePaths=/var/lib/d2df-server
+UMask=0027
+
+# Resource limits
+MemoryMax=512M
+TasksMax=32
+
+[Install]
+WantedBy=multi-user.target
