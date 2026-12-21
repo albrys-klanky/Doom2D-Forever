@@ -72,9 +72,17 @@ body:
   - type: textarea
     id: logs
     attributes:
-      label: Console / Engine Logs & Screenshots
-      description: Paste any relevant browser console errors, Controls -> Engine Logs output, or drag and drop screenshots/recordings.
+      label: Console / Engine Logs
+      description: Paste any relevant browser console errors or Controls -> Engine Logs output.
       render: text
+    validations:
+      required: false
+
+  - type: textarea
+    id: screenshots
+    attributes:
+      label: Screenshots / Recordings
+      description: Drag and drop screenshots or short screen recordings showing the issue.
     validations:
       required: false
   - type: checkboxes

@@ -1,5 +1,8 @@
 blank_issues_enabled: true
 contact_links:
-  - name: Security Vulnerability Report
+  - name: Private Security Advisory
+    url: https://github.com/albrys-klanky/Web-Doom2D-Forever/security/advisories/new
+    about: Report security vulnerabilities privately via GitHub Security Advisories instead of opening a public issue.
+  - name: Security Policy (SECURITY.md)
     url: https://github.com/albrys-klanky/Web-Doom2D-Forever/blob/web-master/SECURITY.md
-    about: Please follow our security policy to report vulnerabilities responsibly instead of opening a public issue.
+    about: Read our responsible disclosure guidelines and supported versions.
