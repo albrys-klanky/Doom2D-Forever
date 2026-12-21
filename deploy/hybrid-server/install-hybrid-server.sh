@@ -75,9 +75,9 @@ if ! [[ "${GAME_PORT}" =~ ^[0-9]+$ ]] || (( GAME_PORT < 1024 || GAME_PORT > 6553
   exit 1
 fi
 
-# Reject characters that could break or inject commands into server.cfg
-if [[ -z "${SERVER_NAME}" || "${SERVER_NAME}" =~ [\"\\\;[:cntrl:]] ]]; then
-  echo "ERROR: --server-name must be non-empty and must not contain quotes, backslashes, semicolons, or control characters." >&2
+# Strictly validate --server-name to prevent config corruption or console command injection into server.cfg
+if [[ -z "${SERVER_NAME}" || ${#SERVER_NAME} -gt 64 ]] || [[ "${SERVER_NAME}" == *$'\n'* || "${SERVER_NAME}" == *$'\r'* ]] || [[ "${SERVER_NAME}" =~ [\"\'\\\;\`\$[:cntrl:]] ]]; then
+  echo "ERROR: --server-name must be 1..64 printable characters and must not contain quotes, backslashes, semicolons, newlines, or control characters." >&2
   exit 1
 fi
 
@@ -204,18 +204,28 @@ if [[ -n "${PROXY_DOMAIN}" && "${PROXY_DOMAIN}" != "${PUBLIC_IP}" ]]; then
 fi
 
 if [[ -f "${BRIDGE_ENV_FILE}" ]]; then
-  TMP_ENV="$(mktemp)"
+  # Create temp file in the same directory as BRIDGE_ENV_FILE with 0600 permissions before writing
+  # so mv performs an atomic same-filesystem rename without briefly exposing secrets under /etc.
+  TMP_ENV="$(mktemp "${BRIDGE_ENV_FILE}.tmp.XXXXXX")"
+  trap 'rm -f "${TMP_ENV:-}"' EXIT
+  chown root:root "${TMP_ENV}"
   chmod 0600 "${TMP_ENV}"
   grep -vE '^D2DF_BRIDGE_LOCAL_TARGETS=' "${BRIDGE_ENV_FILE}" > "${TMP_ENV}" || true
   printf 'D2DF_BRIDGE_LOCAL_TARGETS=%s\n' "${LOCAL_TARGETS}" >> "${TMP_ENV}"
-  mv "${TMP_ENV}" "${BRIDGE_ENV_FILE}"
-  chown root:root "${BRIDGE_ENV_FILE}"
-  chmod 0600 "${BRIDGE_ENV_FILE}"
+  mv -f "${TMP_ENV}" "${BRIDGE_ENV_FILE}"
+  trap - EXIT
   echo "==> Updated D2DF_BRIDGE_LOCAL_TARGETS in ${BRIDGE_ENV_FILE} (mode 0600)"
 
-  if systemctl list-unit-files d2df-bridge.service >/dev/null 2>&1; then
-    systemctl restart d2df-bridge
-    echo "==> Restarted d2df-bridge.service (WARP & nftables untouched)"
+  restarted_bridge=0
+  for bridge_unit in d2df-bridge.service d2df-bridge-warp.service; do
+    if systemctl is-active --quiet "${bridge_unit}"; then
+      systemctl restart "${bridge_unit}"
+      echo "==> Restarted active ${bridge_unit} (WARP & nftables untouched)"
+      restarted_bridge=1
+    fi
+  done
+  if [[ ${restarted_bridge} -eq 0 ]]; then
+    echo "NOTE: no active d2df-bridge.service or d2df-bridge-warp.service found; restart your bridge unit manually when ready."
   fi
 else
   echo "NOTE: ${BRIDGE_ENV_FILE} does not exist yet. Add the following line when configuring d2df-bridge:"

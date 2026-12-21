@@ -171,10 +171,11 @@ pub fn parse_local_targets(cfg: &BridgeConfig) -> Result<Vec<LocalTargetMapping>
     Ok(out)
 }
 
-/// Resolves and validates a target game server against port rules, allowlist, local loopback aliases,
-/// and SSRF protection. Returns the resolved IPv4 SocketAddr to connect directly (preventing DNS rebinding).
-pub async fn resolve_and_validate_target(
+/// Resolves and validates a target game server using pre-parsed local loopback aliases
+/// (avoiding repeated parsing on every `open_proxy` request).
+pub async fn resolve_and_validate_target_with_local_targets(
     cfg: &BridgeConfig,
+    local_targets: &[LocalTargetMapping],
     raw_host: &str,
     port: u16,
 ) -> Result<ResolvedTarget, String> {
@@ -201,9 +202,8 @@ pub async fn resolve_and_validate_target(
 
     // Check explicit co-located local game-server aliases BEFORE DNS lookup & SSRF private-IP block.
     // Only exact (public_host, public_port) pairs configured by the server operator match here.
-    let local_targets = parse_local_targets(cfg)?;
     if let Some(mapping) = local_targets
-        .into_iter()
+        .iter()
         .find(|m| m.public_host == host && m.public_port == port)
     {
         return Ok(ResolvedTarget {
@@ -247,6 +247,18 @@ pub async fn resolve_and_validate_target(
         display_target: addr.to_string(),
         is_local_alias: false,
     })
+}
+
+/// Resolves and validates a target game server against port rules, allowlist, local loopback aliases,
+/// and SSRF protection (convenience helper that parses `cfg.local_targets` on demand).
+#[cfg(test)]
+pub async fn resolve_and_validate_target(
+    cfg: &BridgeConfig,
+    raw_host: &str,
+    port: u16,
+) -> Result<ResolvedTarget, String> {
+    let local_targets = parse_local_targets(cfg)?;
+    resolve_and_validate_target_with_local_targets(cfg, &local_targets, raw_host, port).await
 }
 
 #[cfg(test)]

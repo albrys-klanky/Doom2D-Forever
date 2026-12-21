@@ -2,6 +2,8 @@
 Description=Doom 2D Forever Hybrid Dedicated Game Server (Native + Web Crossplay)
 After=network-online.target
 Wants=network-online.target
+StartLimitIntervalSec=60
+StartLimitBurst=5
 
 [Service]
 Type=simple
@@ -22,8 +24,6 @@ ExecStart=/usr/local/bin/Doom2DF-server \
 
 Restart=on-failure
 RestartSec=5
-StartLimitIntervalSec=60
-StartLimitBurst=5
 StandardInput=null
 
 # Filesystem & privilege hardening
@@ -42,7 +42,7 @@ RestrictSUIDSGID=true
 LockPersonality=true
 CapabilityBoundingSet=
 AmbientCapabilities=
-RestrictAddressFamilies=AF_INET
+RestrictAddressFamilies=AF_INET AF_UNIX
 SystemCallArchitectures=native
 ReadWritePaths=/var/lib/d2df-server
 UMask=0027

@@ -6,7 +6,7 @@ use crate::enet_filter::{
 use crate::protocol::{
     ClientControl, ServerControl, UdpFrame, MAX_CONTROL_JSON_LEN, MAX_UDP_PAYLOAD,
 };
-use crate::ssrf::resolve_and_validate_target;
+use crate::ssrf::{resolve_and_validate_target_with_local_targets, LocalTargetMapping};
 use std::collections::{HashMap, HashSet};
 use std::net::{Ipv4Addr, SocketAddr};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -35,13 +35,15 @@ pub enum InboundMsg {
 /// Shared state across all bridge sessions (config + reverse tunnel port pool).
 pub struct BridgeState {
     pub cfg: BridgeConfig,
+    pub local_targets: Vec<LocalTargetMapping>,
     allocated_ports: Mutex<HashSet<u16>>,
 }
 
 impl BridgeState {
-    pub fn new(cfg: BridgeConfig) -> Self {
+    pub fn new(cfg: BridgeConfig, local_targets: Vec<LocalTargetMapping>) -> Self {
         Self {
             cfg,
+            local_targets,
             allocated_ports: Mutex::new(HashSet::new()),
         }
     }
@@ -299,8 +301,9 @@ pub async fn run_session(
                             continue;
                         }
 
-                        let resolved = match resolve_and_validate_target(
+                        let resolved = match resolve_and_validate_target_with_local_targets(
                             &state.cfg,
+                            &state.local_targets,
                             &target_host,
                             target_port,
                         )
