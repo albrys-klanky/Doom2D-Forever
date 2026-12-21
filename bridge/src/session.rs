@@ -6,7 +6,7 @@ use crate::enet_filter::{
 use crate::protocol::{
     ClientControl, ServerControl, UdpFrame, MAX_CONTROL_JSON_LEN, MAX_UDP_PAYLOAD,
 };
-use crate::ssrf::resolve_and_validate_target;
+use crate::ssrf::{resolve_and_validate_target_with_local_targets, LocalTargetMapping};
 use std::collections::{HashMap, HashSet};
 use std::net::{Ipv4Addr, SocketAddr};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -35,13 +35,15 @@ pub enum InboundMsg {
 /// Shared state across all bridge sessions (config + reverse tunnel port pool).
 pub struct BridgeState {
     pub cfg: BridgeConfig,
+    pub local_targets: Vec<LocalTargetMapping>,
     allocated_ports: Mutex<HashSet<u16>>,
 }
 
 impl BridgeState {
-    pub fn new(cfg: BridgeConfig) -> Self {
+    pub fn new(cfg: BridgeConfig, local_targets: Vec<LocalTargetMapping>) -> Self {
         Self {
             cfg,
+            local_targets,
             allocated_ports: Mutex::new(HashSet::new()),
         }
     }
@@ -90,7 +92,7 @@ enum ActiveMode {
     ClientProxy {
         udp: Arc<UdpSocket>,
         virtual_ip: Ipv4Addr,
-        target_addr: SocketAddr,
+        logical_port: u16,
         client_src_port: Arc<Mutex<u16>>,
         reader_task: tokio::task::JoinHandle<()>,
     },
@@ -299,14 +301,15 @@ pub async fn run_session(
                             continue;
                         }
 
-                        let resolved = match resolve_and_validate_target(
+                        let resolved = match resolve_and_validate_target_with_local_targets(
                             &state.cfg,
+                            &state.local_targets,
                             &target_host,
                             target_port,
                         )
                         .await
                         {
-                            Ok(addr) => addr,
+                            Ok(target) => target,
                             Err(reason) => {
                                 warn!(peer = %peer_label, target = %target_host, target_port, %reason, "blocked proxy target");
                                 let _ = tx
@@ -335,7 +338,7 @@ pub async fn run_session(
                             }
                         };
 
-                        if let Err(e) = udp.connect(resolved).await {
+                        if let Err(e) = udp.connect(resolved.connect_addr).await {
                             let _ = tx
                                 .send(OutboundMsg::Control(ServerControl::Error {
                                     code: "connect_error".to_string(),
@@ -352,7 +355,7 @@ pub async fn run_session(
                         let udp_rx = Arc::clone(&udp);
                         let src_port_ref = Arc::clone(&client_src_port);
                         let tx_rx = tx.clone();
-                        let remote_port = resolved.port();
+                        let remote_port = resolved.logical_port;
                         let disable_filter = state.cfg.disable_enet_filter;
 
                         let reader_task = tokio::spawn(async move {
@@ -391,7 +394,9 @@ pub async fn run_session(
                         info!(
                             peer = %peer_label,
                             transport = transport_name,
-                            target = %resolved,
+                            target = %resolved.display_target,
+                            connect_addr = %resolved.connect_addr,
+                            local_alias = resolved.is_local_alias,
                             virtual_ip = %virtual_ip,
                             "opened client proxy session"
                         );
@@ -399,7 +404,7 @@ pub async fn run_session(
                         mode = ActiveMode::ClientProxy {
                             udp,
                             virtual_ip,
-                            target_addr: resolved,
+                            logical_port: resolved.logical_port,
                             client_src_port,
                             reader_task,
                         };
@@ -407,8 +412,8 @@ pub async fn run_session(
                         let _ = tx
                             .send(OutboundMsg::Control(ServerControl::ProxyOpened {
                                 virtual_ip: virtual_ip.to_string(),
-                                target_port: resolved.port(),
-                                resolved_target: resolved.to_string(),
+                                target_port: resolved.logical_port,
+                                resolved_target: resolved.display_target,
                                 transport: transport_name.to_string(),
                             }))
                             .await;
@@ -571,7 +576,7 @@ pub async fn run_session(
                     ActiveMode::ClientProxy {
                         udp,
                         virtual_ip,
-                        target_addr,
+                        logical_port,
                         client_src_port,
                         ..
                     } => {
@@ -579,7 +584,7 @@ pub async fn run_session(
                             continue;
                         }
                         if !state.cfg.disable_enet_filter
-                            && !is_valid_d2df_udp_packet(&frame.payload, target_addr.port())
+                            && !is_valid_d2df_udp_packet(&frame.payload, *logical_port)
                         {
                             dropped_invalid_count += 1;
                             continue;

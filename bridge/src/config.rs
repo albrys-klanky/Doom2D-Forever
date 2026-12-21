@@ -33,6 +33,11 @@ pub struct BridgeConfig {
     #[arg(long = "allow-server", env = "D2DF_BRIDGE_ALLOW_SERVERS", value_delimiter = ',')]
     pub allow_servers: Vec<String>,
 
+    /// Explicit loopback aliases for co-located hybrid game servers ("public_host:port=127.0.0.1:local_port" or "public_host:port"), repeatable/comma-separated.
+    /// Routes only exact matching public host:port pairs to 127.0.0.0/8 without enabling --allow-private or traversing WARP.
+    #[arg(long = "local-target", env = "D2DF_BRIDGE_LOCAL_TARGETS", value_delimiter = ',')]
+    pub local_targets: Vec<String>,
+
     /// Minimum allowed destination UDP port for Client Proxy mode
     #[arg(long, default_value_t = 1024)]
     pub min_target_port: u16,
