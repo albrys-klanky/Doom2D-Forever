@@ -174,7 +174,7 @@ class NativeDoom2DFProcess {
       "--log-file", this.logFile,
       ...extraArgs,
     ];
-    this.proc = spawn(NATIVE_BIN, args, { stdio: ["ignore", "pipe", "pipe"] });
+    this.proc = spawn(NATIVE_BIN, args, { cwd: sandboxDir, stdio: ["ignore", "pipe", "pipe"] });
 
     const pushLine = (line) => {
       this.logs.push(line);
@@ -198,11 +198,10 @@ class NativeDoom2DFProcess {
 
     this.pollTimer = setInterval(() => {
       try {
-        if (!fs.existsSync(this.logFile)) return;
-        const st = fs.statSync(this.logFile);
-        if (st.size <= this.fileOffset) return;
         const fd = fs.openSync(this.logFile, "r");
         try {
+          const st = fs.fstatSync(fd);
+          if (st.size <= this.fileOffset) return;
           const len = st.size - this.fileOffset;
           const buf = Buffer.allocUnsafe(len);
           const n = fs.readSync(fd, buf, 0, len, this.fileOffset);
@@ -462,8 +461,7 @@ async function main() {
   assert.ok(fs.existsSync(path.join(ASSETS_DIR, 'data/game.pk3')), `Missing DF-Assets in: ${ASSETS_DIR}`);
 
   const compiledWasm = await WebAssembly.compile(fs.readFileSync(WASM_BIN));
-  const tmpBase = path.join(os.tmpdir(), `d2df-mp-equiv-${Date.now()}-${process.pid}`);
-  fs.mkdirSync(tmpBase, { recursive: true });
+  const tmpBase = fs.mkdtempSync(path.join(os.tmpdir(), 'd2df-mp-equiv-'));
 
   const makeSandbox = (label) => {
     const dir = path.join(tmpBase, label.toLowerCase());
@@ -491,8 +489,8 @@ async function main() {
         Buffer.from(encodeCp1251(`p1_name "NativeRef"\nconnect 127.0.0.1 ${port}\n`))
       );
 
-      const srv = new NativeDoom2DFProcess('M1-NativeSrv', srvDir, ['-exec', path.join(srvDir, 'srv.cfg')]);
-      const cli = new NativeDoom2DFProcess('M1-NativeCli', cliDir, ['-exec', path.join(cliDir, 'cli.cfg')]);
+      const srv = new NativeDoom2DFProcess('M1-NativeSrv', srvDir, ['-exec', 'srv.cfg']);
+      const cli = new NativeDoom2DFProcess('M1-NativeCli', cliDir, ['-exec', 'cli.cfg']);
       try {
         await srv.waitForLog(/Done loading map\./, 10000);
         await srv.waitForLog(/NET: Client NativeRef \[\d+\]/, 10000);
@@ -529,8 +527,8 @@ async function main() {
       );
 
       const bridge = await startBridge(['--auth-token', 'crossplay-secret']);
-      const srv = new NativeDoom2DFProcess('M2-NativeSrv', srvDir, ['-exec', path.join(srvDir, 'srv.cfg')]);
-      const natCli = new NativeDoom2DFProcess('M2-NativeCli', natCliDir, ['-exec', path.join(natCliDir, 'cli.cfg')]);
+      const srv = new NativeDoom2DFProcess('M2-NativeSrv', srvDir, ['-exec', 'srv.cfg']);
+      const natCli = new NativeDoom2DFProcess('M2-NativeCli', natCliDir, ['-exec', 'cli.cfg']);
       const wasmCli = new WasmDoom2DFInstance({
         name: 'M2-WasmCli',
         wasmPath: WASM_BIN,
@@ -665,7 +663,7 @@ async function main() {
           path.join(natCliDir, 'cli.cfg'),
           Buffer.from(encodeCp1251(`p1_name "NativeGuest"\nconnect 127.0.0.1 ${pubPort}\n`))
         );
-        natCli = new NativeDoom2DFProcess('M3-NativeGuest', natCliDir, ['-exec', path.join(natCliDir, 'cli.cfg')]);
+        natCli = new NativeDoom2DFProcess('M3-NativeGuest', natCliDir, ['-exec', 'cli.cfg']);
 
         await wasmHost.waitForLog(/NativeGuest joined the game\./, 12000);
         await natCli.waitForLog(/Done loading map\./, 12000);
@@ -819,7 +817,7 @@ async function main() {
 
       const faultProxy = await startFaultUdpProxy(srvPort);
       const bridge = await startBridge([]);
-      const srv = new NativeDoom2DFProcess('M5-NativeSrv', srvDir, ['-exec', path.join(srvDir, 'srv.cfg')]);
+      const srv = new NativeDoom2DFProcess('M5-NativeSrv', srvDir, ['-exec', 'srv.cfg']);
       const wasmCli = new WasmDoom2DFInstance({
         name: 'M5-WasmCli',
         wasmPath: WASM_BIN,

@@ -51,14 +51,51 @@ const MIME_TYPES = {
   '.txt': 'text/plain; charset=utf-8',
 };
 
+function findPlaywrightCachedChrome() {
+  const cacheRoots = [
+    process.env.PLAYWRIGHT_BROWSERS_PATH,
+    path.join(os.homedir(), '.cache', 'ms-playwright'),
+    '/ms-playwright',
+  ].filter(Boolean);
+  const found = [];
+  for (const root of cacheRoots) {
+    if (!fs.existsSync(root)) continue;
+    let entries = [];
+    try {
+      const revNum = (name) => {
+        const m = name.match(/-(\d+)$/);
+        return m ? Number(m[1]) : -1;
+      };
+      entries = fs.readdirSync(root).sort((a, b) => {
+        const diff = revNum(b) - revNum(a);
+        return diff !== 0 ? diff : b.localeCompare(a);
+      });
+    } catch {
+      continue;
+    }
+    for (const entry of entries) {
+      if (entry.startsWith('chromium-')) {
+        found.push(path.join(root, entry, 'chrome-linux', 'chrome'));
+        found.push(path.join(root, entry, 'chrome-linux64', 'chrome'));
+      } else if (entry.startsWith('chromium_headless_shell-') || entry.startsWith('chrome-headless-shell')) {
+        found.push(path.join(root, entry, 'chrome-linux', 'headless_shell'));
+        found.push(path.join(root, entry, 'chrome-linux64', 'chrome-headless-shell'));
+        found.push(path.join(root, entry, 'chrome-headless-shell'));
+      }
+    }
+  }
+  return found;
+}
+
 function findChromeBinary() {
   const candidates = [
     process.env.CHROME_BIN,
-    '/ms-playwright/chrome-headless-shell-linux64/chrome-headless-shell',
-    '/usr/bin/chromium',
-    '/usr/bin/chromium-browser',
     '/usr/bin/google-chrome',
     '/usr/bin/google-chrome-stable',
+    '/usr/bin/chromium',
+    '/usr/bin/chromium-browser',
+    '/ms-playwright/chrome-headless-shell-linux64/chrome-headless-shell',
+    ...findPlaywrightCachedChrome(),
   ].filter(Boolean);
   for (const c of candidates) {
     if (fs.existsSync(c)) return c;
@@ -561,9 +598,10 @@ async function captureNativeOpenGLScene({ tmpBase, id, lang, commands, waitPatte
       '--lang', lang,
       '--safe-log',
       '--log-file', logPath,
-      '-exec', cfgPath,
+      '-exec', 'scene.cfg',
     ];
     proc = spawn(NATIVE_GL_BIN, args, {
+      cwd: sandboxDir,
       env: { ...process.env, DISPLAY: `:${displayNum}`, LIBGL_ALWAYS_SOFTWARE: '1', SDL_VIDEO_WINDOW_POS: '0,0' },
       stdio: 'ignore',
     });
@@ -646,8 +684,7 @@ async function main() {
   assert.ok(fs.existsSync(path.join(ASSETS_DIR, 'data/game.pk3')), `Missing DF-Assets: ${ASSETS_DIR}`);
 
   const chromeBin = findChromeBinary();
-  const tmpBase = path.join(os.tmpdir(), `d2df-visual-equiv-${Date.now()}-${process.pid}`);
-  fs.mkdirSync(tmpBase, { recursive: true });
+  const tmpBase = fs.mkdtempSync(path.join(os.tmpdir(), 'd2df-visual-equiv-'));
   const webServer = await startStaticWebServer(WEB_DIST_DIR);
 
   const scenarios = [
@@ -760,7 +797,6 @@ async function main() {
         `Web(nonBlk=${cmp.webStats.nonBlackPct}%, avg=${cmp.webStats.avgRGB.join('/')})`
       );
 
-      const failSaveDir = ARTIFACTS_DIR || path.join(os.tmpdir(), 'd2df-visual-failures');
       try {
         assert.ok(cmp.nativeStats.nonBlackPct >= sc.minNonBlackPct, `${sc.id}: Native frame mostly blank (${cmp.nativeStats.nonBlackPct}%)`);
         assert.ok(cmp.webStats.nonBlackPct >= sc.minNonBlackPct, `${sc.id}: Web frame mostly blank (${cmp.webStats.nonBlackPct}%)`);
@@ -768,6 +804,7 @@ async function main() {
         assert.ok(cmp.psnr >= sc.minPsnr, `${sc.id}: PSNR ${cmp.psnr}dB < ${sc.minPsnr}dB`);
         assert.ok(cmp.matchPct >= sc.minMatchPct, `${sc.id}: Match ${cmp.matchPct}% < ${sc.minMatchPct}%`);
       } catch (err) {
+        const failSaveDir = ARTIFACTS_DIR || fs.mkdtempSync(path.join(os.tmpdir(), 'd2df-visual-failures-'));
         maybeSaveArtifacts(failSaveDir, sc.id, nativeImg, webImg, cmp.diffImg);
         console.error(`  Saved failure diff images to ${failSaveDir}/${sc.id}-{native,web,diff}.png`);
         throw err;
@@ -803,7 +840,7 @@ async function main() {
       );
 
       const srvLog = path.join(srvDir, 'srv.log');
-      const srvProc = spawn(NATIVE_SRV_BIN, ['--rw-dir', srvDir, '--ro-dir', srvDir, '--safe-log', '--log-file', srvLog, '-exec', path.join(srvDir, 'srv.cfg')], { stdio: 'ignore' });
+      const srvProc = spawn(NATIVE_SRV_BIN, ['--rw-dir', srvDir, '--ro-dir', srvDir, '--safe-log', '--log-file', srvLog, '-exec', 'srv.cfg'], { cwd: srvDir, stdio: 'ignore' });
       const { proc: xvfb, displayNum } = await startXvfb(fbDir);
 
       let natCliProc = null;
@@ -823,8 +860,8 @@ async function main() {
         const natLog = path.join(natDir, 'natcli.log');
         natCliProc = spawn(
           NATIVE_GL_BIN,
-          ['--rw-dir', natDir, '--ro-dir', natDir, '--lang', 'English', '--safe-log', '--log-file', natLog, '-exec', path.join(natDir, 'cli.cfg')],
-          { env: { ...process.env, DISPLAY: `:${displayNum}`, LIBGL_ALWAYS_SOFTWARE: '1', SDL_VIDEO_WINDOW_POS: '0,0' }, stdio: 'ignore' }
+          ['--rw-dir', natDir, '--ro-dir', natDir, '--lang', 'English', '--safe-log', '--log-file', natLog, '-exec', 'cli.cfg'],
+          { cwd: natDir, env: { ...process.env, DISPLAY: `:${displayNum}`, LIBGL_ALWAYS_SOFTWARE: '1', SDL_VIDEO_WINDOW_POS: '0,0' }, stdio: 'ignore' }
         );
         await waitFile(natLog, /NET: Connection successful\./);
         await waitFile(srvLog, /NET: Client VisNet \[\d+\]/);
@@ -862,7 +899,6 @@ async function main() {
           `Native(nonBlk=${cmp.nativeStats.nonBlackPct}%, avg=${cmp.nativeStats.avgRGB.join('/')})  ` +
           `Web(nonBlk=${cmp.webStats.nonBlackPct}%, avg=${cmp.webStats.avgRGB.join('/')})`
         );
-        const failSaveDir = ARTIFACTS_DIR || path.join(os.tmpdir(), 'd2df-visual-failures');
         try {
           assert.ok(cmp.nativeStats.nonBlackPct >= 80, 'V8 Native MP frame mostly blank');
           assert.ok(cmp.webStats.nonBlackPct >= 80, 'V8 Web MP frame mostly blank');
@@ -872,7 +908,9 @@ async function main() {
           assert.ok(cmp.psnr >= 20, `V8 MP visual divergence: PSNR=${cmp.psnr}dB < 20dB`);
           assert.ok(cmp.matchPct >= 80, `V8 MP visual divergence: Match=${cmp.matchPct}% < 80%`);
         } catch (err) {
+          const failSaveDir = ARTIFACTS_DIR || fs.mkdtempSync(path.join(os.tmpdir(), 'd2df-visual-failures-'));
           maybeSaveArtifacts(failSaveDir, 'V8_mp_crossplay_map01', nativeMpImg, webMpImg, cmp.diffImg);
+          console.error(`  Saved failure diff images to ${failSaveDir}/V8_mp_crossplay_map01-{native,web,diff}.png`);
           throw err;
         }
         console.log('PASS [V8_mp_crossplay_map01]');
