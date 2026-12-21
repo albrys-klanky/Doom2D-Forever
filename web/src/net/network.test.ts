@@ -390,6 +390,8 @@ describe('AutoProxyPool (master server & public IPv4 bridge routing)', () => {
         return ws;
       },
       maxSessions: 2,
+      masterWaveSize: 1,
+      masterMaxLegs: 1,
     });
     router.setHostResolver((h) => pool.resolveHostname(h));
     router.setAutoProxyHandler((dst, port, src, payload) =>
@@ -473,5 +475,267 @@ describe('AutoProxyPool (master server & public IPv4 bridge routing)', () => {
     expect(pool.getStats().activeSessions).toBe(0);
     expect(sockets[1].closed).toBe(true);
     expect(sockets[2].closed).toBe(true);
+  });
+
+  it('hedges unanswered sessions across fresh sockets, pins winner, and caches target_blocked', () => {
+    vi.useFakeTimers();
+    try {
+      const sockets: FakeWs[] = [];
+      const errors: string[] = [];
+      const router = new NetRouter();
+      const mem = new WebAssembly.Memory({ initial: 1 });
+      router.setMemory(mem);
+      const pool = new AutoProxyPool(router, {
+        bridgeUrl: 'wss://bridge.example/bridge',
+        wsFactory: () => {
+          const ws = new FakeWs();
+          sockets.push(ws);
+          return ws;
+        },
+        onError: (m) => errors.push(m),
+        hedgeDelayMs: 200,
+        maxHedgeLegs: 4,
+        maxConcurrentHedgeLegs: 2,
+        masterWaveSize: 1,
+        masterWaveDelayMs: 200,
+        masterMaxLegs: 4,
+        masterMaxConcurrentLegs: 2,
+        blockedTargetTtlMs: 5000,
+      });
+      router.setHostResolver((h) => pool.resolveHostname(h));
+      router.setAutoProxyHandler((dst, port, src, payload) =>
+        pool.sendOutbound(dst, port, src, payload)
+      );
+
+      const imp = router.createImports() as Record<string, (...args: number[]) => number>;
+      const fd = imp.net_socket_create(2);
+      expect(imp.net_socket_bind(fd, 0, 50200)).toBe(0);
+      const dv = new DataView(mem.buffer);
+      new Uint8Array(mem.buffer).set(Buffer.from('dfms.doom2d.org\0'), 16);
+      expect(imp.net_resolve_host(16, 64)).toBe(0);
+      const vipBe = dv.getUint32(64, true);
+
+      // Leg 0 opens and sends initial packet but receives no reply.
+      new Uint8Array(mem.buffer).set([0x8f, 0xff, 0x01, 0x02], 128);
+      expect(imp.net_socket_send(fd, vipBe, 25665, 128, 4)).toBe(4);
+      expect(sockets).toHaveLength(1);
+      sockets[0].triggerOpen();
+      sockets[0].triggerJson({ type: 'proxy_opened', virtual_ip: '10.201.0.1' });
+      expect(sockets[0].sent).toHaveLength(2);
+
+      // After hedgeDelayMs, leg 1 spawns and replays the initial packet once opened.
+      vi.advanceTimersByTime(200);
+      expect(sockets).toHaveLength(2);
+      sockets[1].triggerOpen();
+      sockets[1].triggerJson({ type: 'proxy_opened', virtual_ip: '10.201.0.2' });
+      expect(sockets[1].sent).toHaveLength(2);
+
+      // After another hedgeDelayMs, leg 2 spawns and rotates leg 0 out (maxConcurrentHedgeLegs=2).
+      vi.advanceTimersByTime(200);
+      expect(sockets).toHaveLength(3);
+      expect(sockets[0].closed).toBe(true);
+      expect(sockets[1].closed).toBe(false);
+      sockets[2].triggerOpen();
+      sockets[2].triggerJson({ type: 'proxy_opened', virtual_ip: '10.201.0.3' });
+
+      // Leg 2 receives the first binary UDP frame -> wins, closes leg 1, cancels further hedges.
+      const reply = encodeBridgeUdpFrame(
+        ipv4ToBe('10.201.0.3')!,
+        25665,
+        50200,
+        new Uint8Array([7, 8, 9])
+      );
+      sockets[2].triggerBinary(reply);
+      expect(sockets[1].closed).toBe(true);
+      vi.advanceTimersByTime(1000);
+      expect(sockets).toHaveLength(3);
+
+      // Subsequent outbound packets go strictly to winner leg 2.
+      const beforeTx = sockets[2].sent.length;
+      expect(imp.net_socket_send(fd, vipBe, 25665, 128, 4)).toBe(4);
+      expect(sockets[2].sent.length).toBe(beforeTx + 1);
+
+      // Late frame from losing leg 1 is ignored.
+      const rxBefore = pool.getStats().rxPackets;
+      sockets[1].triggerBinary(
+        encodeBridgeUdpFrame(ipv4ToBe('10.201.0.2')!, 25665, 50200, new Uint8Array([1]))
+      );
+      expect(pool.getStats().rxPackets).toBe(rxBefore);
+
+      // target_blocked errors are negatively cached until TTL expires.
+      expect(pool.sendOutbound(ipv4ToBe('46.30.41.71')!, 1005, 50200, new Uint8Array([1]))).toBe(
+        true
+      );
+      const blockedWs = sockets[sockets.length - 1];
+      blockedWs.triggerOpen();
+      blockedWs.triggerJson({
+        type: 'error',
+        code: 'target_blocked',
+        message: 'port 1005 blocked',
+      });
+      expect(blockedWs.closed).toBe(true);
+      expect(errors).toHaveLength(1);
+      const countAfterBlock = sockets.length;
+      expect(pool.sendOutbound(ipv4ToBe('46.30.41.71')!, 1005, 50200, new Uint8Array([1]))).toBe(
+        false
+      );
+      expect(sockets).toHaveLength(countAfterBlock);
+      expect(errors).toHaveLength(1);
+
+      // After TTL expires, the target can be tried again.
+      vi.advanceTimersByTime(5001);
+      expect(pool.sendOutbound(ipv4ToBe('46.30.41.71')!, 1005, 50200, new Uint8Array([1]))).toBe(
+        true
+      );
+      expect(sockets).toHaveLength(countAfterBlock + 1);
+
+      pool.dispose();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+  it('rotates exhausted unanswered session on retry instead of staying pinned to dead sockets', () => {
+    vi.useFakeTimers();
+    try {
+      const sockets: FakeWs[] = [];
+      const router = new NetRouter();
+      const pool = new AutoProxyPool(router, {
+        bridgeUrl: 'wss://bridge.example/bridge',
+        wsFactory: () => {
+          const ws = new FakeWs();
+          sockets.push(ws);
+          return ws;
+        },
+        hedgeDelayMs: 200,
+        maxHedgeLegs: 2,
+        maxConcurrentHedgeLegs: 2,
+      });
+
+      const dst = ipv4ToBe('46.30.41.71')!;
+      expect(pool.sendOutbound(dst, 25665, 49152, new Uint8Array([1, 2, 3, 4]))).toBe(true);
+      expect(sockets).toHaveLength(1);
+      vi.advanceTimersByTime(200);
+      expect(sockets).toHaveLength(2);
+
+      // After exhausting maxHedgeLegs with zero replies, a fresh retry rotates the session.
+      vi.advanceTimersByTime(1100);
+      expect(pool.sendOutbound(dst, 25665, 49152, new Uint8Array([5, 6, 7, 8]))).toBe(true);
+      expect(sockets).toHaveLength(3);
+      expect(sockets[0].closed).toBe(true);
+      expect(sockets[1].closed).toBe(true);
+
+      pool.dispose();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('launches parallel master waves immediately and rotates stale winner on new ENet CONNECT', () => {
+    vi.useFakeTimers();
+    try {
+      const sockets: FakeWs[] = [];
+      const router = new NetRouter();
+      const mem = new WebAssembly.Memory({ initial: 1 });
+      router.setMemory(mem);
+      const pool = new AutoProxyPool(router, {
+        bridgeUrl: 'wss://bridge.example/bridge',
+        wsFactory: () => {
+          const ws = new FakeWs();
+          sockets.push(ws);
+          return ws;
+        },
+        masterWaveSize: 4,
+        masterWaveDelayMs: 700,
+        masterMaxLegs: 12,
+        masterMaxConcurrentLegs: 8,
+      });
+      router.setHostResolver((h) => pool.resolveHostname(h));
+      router.setAutoProxyHandler((dst, port, src, payload) =>
+        pool.sendOutbound(dst, port, src, payload)
+      );
+
+      const vip = pool.resolveHostname('dfms.doom2d.org')!;
+      const connectPkt = new Uint8Array(52);
+      connectPkt[0] = 0x8f;
+      connectPkt[1] = 0xff; // peerID 0x0fff + sentTime flag
+      connectPkt[4] = 0x82; // ENET_PROTOCOL_COMMAND_CONNECT
+
+      // Wave 1 opens 4 parallel legs immediately at t=0.
+      expect(pool.sendOutbound(vip, 25665, 49152, connectPkt)).toBe(true);
+      expect(sockets).toHaveLength(4);
+      for (const ws of sockets) {
+        ws.triggerOpen();
+        ws.triggerJson({ type: 'proxy_opened', virtual_ip: '10.201.0.1' });
+      }
+
+      // If Wave 1 gets no reply, Wave 2 spawns 4 more legs at t=700ms (8 concurrent).
+      vi.advanceTimersByTime(700);
+      expect(sockets).toHaveLength(8);
+      for (let i = 4; i < 8; i++) {
+        sockets[i].triggerOpen();
+        sockets[i].triggerJson({ type: 'proxy_opened', virtual_ip: '10.201.0.1' });
+      }
+
+      // Leg 6 answers -> wins immediately, closes all other 7 legs, stops Wave 3.
+      sockets[6].triggerBinary(
+        encodeBridgeUdpFrame(ipv4ToBe('10.201.0.1')!, 25665, 49152, new Uint8Array([0x83, 0xff]))
+      );
+      for (let i = 0; i < 8; i++) {
+        expect(sockets[i].closed).toBe(i !== 6);
+      }
+      vi.advanceTimersByTime(1000);
+      expect(sockets).toHaveLength(8);
+
+      // Stale winner rotates on a new ENet CONNECT after >1500ms without RX.
+      vi.advanceTimersByTime(1000);
+      expect(pool.sendOutbound(vip, 25665, 49152, connectPkt)).toBe(true);
+      expect(sockets[6].closed).toBe(true);
+      expect(sockets).toHaveLength(12); // fresh 4-socket Wave 1
+
+      pool.dispose();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+  it('uses single-leg hedging for non-master DNS game servers and caches unauthorized bridge-wide with token forwarding', () => {
+    const sockets: FakeWs[] = [];
+    const router = new NetRouter();
+    const pool = new AutoProxyPool(router, {
+      bridgeUrl: 'wss://bridge.example.com/bridge',
+      bridgeToken: 'tok-123',
+      masterWaveSize: 4,
+      hedgeDelayMs: 60_000,
+      blockedTargetTtlMs: 60_000,
+      wsFactory: () => {
+        const ws = new FakeWs();
+        sockets.push(ws);
+        return ws;
+      },
+    });
+
+    // Regular game server resolved by hostname must NOT trigger a 4-leg master wave
+    const gameVip = pool.resolveHostname('play.example.com')!;
+    expect(pool.sendOutbound(gameVip, 25666, 40000, new Uint8Array([0x8f, 0xff, 0, 1]))).toBe(true);
+    expect(sockets.length).toBe(1);
+
+    sockets[0].triggerOpen();
+    expect(JSON.parse(sockets[0].sent[0] as string)).toEqual({
+      type: 'open_proxy',
+      target_host: 'play.example.com',
+      target_port: 25666,
+      token: 'tok-123',
+    });
+
+    // unauthorized must block all subsequent targets on the same bridge until token changes
+    sockets[0].triggerJson({ type: 'error', code: 'unauthorized', message: 'bad token' });
+    const otherVip = pool.resolveHostname('dfms.doom2d.org')!;
+    expect(pool.sendOutbound(otherVip, 25665, 40001, new Uint8Array([1, 2, 3, 4]))).toBe(false);
+    expect(sockets.length).toBe(1);
+
+    // Updating token clears the bridge-wide auth block
+    pool.setBridgeToken('tok-456');
+    expect(pool.sendOutbound(otherVip, 25665, 40001, new Uint8Array([1, 2, 3, 4]))).toBe(true);
+    expect(sockets.length).toBe(5); // 1 prior + 4-leg wave for known master dfms.doom2d.org:25665
+    pool.dispose();
   });
 });

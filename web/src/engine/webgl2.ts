@@ -315,6 +315,8 @@ export class WebGL2Host {
     gl.bindVertexArray(this.vao);
 
     let p = 0;
+    let lastUseTex = -1;
+    let vboBound = false;
     while (p < wordCount) {
       const op = u32[p++];
       switch (op) {
@@ -422,8 +424,15 @@ export class WebGL2Host {
           const byteLen = vCount * 20;
           p += vCount * 5;
           if (vCount > 0) {
-            gl.uniform1i(this.uUseTex, this.tex2DEnabled && this.boundTexId > 0 ? 1 : 0);
-            gl.bindBuffer(gl.ARRAY_BUFFER, this.vbo);
+            const wantTex = this.tex2DEnabled && this.boundTexId > 0 ? 1 : 0;
+            if (wantTex !== lastUseTex) {
+              gl.uniform1i(this.uUseTex, wantTex);
+              lastUseTex = wantTex;
+            }
+            if (!vboBound) {
+              gl.bindBuffer(gl.ARRAY_BUFFER, this.vbo);
+              vboBound = true;
+            }
             gl.bufferData(gl.ARRAY_BUFFER, u8.subarray(byteStart, byteStart + byteLen), gl.STREAM_DRAW);
             const mode =
               op === CMD_DRAW_TRIS

@@ -300,7 +300,7 @@ async function startMockMasterUdpServer() {
         // Command: VERIFY_CONNECT (3 | ACKNOWLEDGE_BIT 0x80)
         resp[4] = 0x83;
         resp[5] = 0xff;
-        resp.writeUInt16BE(nextChanSeq(0xff), 6);
+        resp.writeUInt16BE(1, 6);
         // Body (40 bytes matching ENetProtocolVerifyConnect)
         resp.writeUInt16BE(0, 8); // outgoingPeerID assigned by server
         resp[10] = serverSessionId; // incomingSessionID
