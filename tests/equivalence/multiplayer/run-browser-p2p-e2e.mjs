@@ -221,9 +221,13 @@ class BrowserPeer {
       'about:blank',
     ];
     this.proc = spawn(this.chromeBin, args, { stdio: ['ignore', 'pipe', 'pipe'] });
+    let chromeStderr = '';
+    this.proc.stderr?.on('data', (chunk) => {
+      if (chromeStderr.length < 4000) chromeStderr += String(chunk);
+    });
 
     let pageTarget = null;
-    const deadline = Date.now() + 15000;
+    const deadline = Date.now() + 45000;
     while (Date.now() < deadline) {
       try {
         const res = await fetch(`http://127.0.0.1:${cdpPort}/json/list`);
@@ -235,7 +239,10 @@ class BrowserPeer {
       } catch { /* retry */ }
       await sleep(100);
     }
-    if (!pageTarget) throw new Error(`[${this.name}] Timed out waiting for CDP`);
+    if (!pageTarget) {
+      const detail = chromeStderr.trim() ? `: ${chromeStderr.trim().slice(-600)}` : '';
+      throw new Error(`[${this.name}] Timed out waiting for CDP${detail}`);
+    }
 
     this.ws = new WebSocket(pageTarget.webSocketDebuggerUrl);
     await new Promise((resolve, reject) => {
