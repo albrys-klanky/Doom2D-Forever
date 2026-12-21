@@ -32,7 +32,12 @@ import {
 } from './assets/dfAssets';
 declare const __D2DF_ENABLE_TEST_HOOK__: boolean;
 import { Doom2DFRuntime, type EngineStatus } from './engine/runtime';
-import { TouchGamepadOverlay, type TouchMode } from './engine/touch';
+import {
+  LiveTouchKeyboardController,
+  TouchGamepadOverlay,
+  type TouchMode,
+  type TouchSize,
+} from './engine/touch';
 import { NetworkLobbyController } from './net/lobbyUi';
 import { PwaController } from './ui/pwa';
 import { getAllUserFiles, type UserFileRecord } from './wasi/idb';
@@ -68,12 +73,17 @@ class Doom2DFApp {
   private runtime!: Doom2DFRuntime;
   private lobby!: NetworkLobbyController;
   private touchOverlay!: TouchGamepadOverlay;
+  private touchKeyboard!: LiveTouchKeyboardController;
   private netRefreshTimer = 0;
 
   private langExplicit = localStorage.getItem('d2df_lang') !== null;
   private lang: GameLang = (localStorage.getItem('d2df_lang') as GameLang) || 'English';
   private pixelScale: PixelScale = (localStorage.getItem('d2df_scale') as PixelScale) || 'auto';
   private touchMode: TouchMode = (localStorage.getItem('d2df_touch') as TouchMode) || 'auto';
+  private touchSize: TouchSize = (() => {
+    const raw = localStorage.getItem('d2df_touch_size');
+    return raw === 'sm' || raw === 'md' || raw === 'lg' ? raw : 'md';
+  })();
   private volume = Number(localStorage.getItem('d2df_vol') ?? '0.85');
   private muted = localStorage.getItem('d2df_muted') === '1';
 
@@ -253,12 +263,28 @@ class Doom2DFApp {
         <!-- Multi-touch virtual gamepad overlay -->
         <div id="touch-overlay" class="hidden pointer-events-none absolute inset-0 z-15"></div>
 
-        <!-- Optional virtual text input bar triggered by engine sys_show_keyboard -->
-        <div id="mobile-input-wrap" class="hidden absolute bottom-2 left-1/2 -translate-x-1/2 max-w-[calc(100vw-1rem)] bg-[#14181e] border border-[#2c3543] p-1.5 sm:p-2 flex items-center gap-1.5 sm:gap-2 z-20">
-          <input id="mobile-text-input" type="text" placeholder="Send text to game..."
-            class="bg-[#0d0f12] border border-[#242b35] px-2.5 py-1.5 text-sm text-white w-44 sm:w-56 min-w-0 flex-1 focus:outline-none focus:border-[#e8482b]" />
-          <button id="mobile-text-send" type="button" class="px-3 py-1.5 bg-[#e8482b] text-xs font-semibold text-white cursor-pointer">OK</button>
-          <button id="mobile-text-close" type="button" class="p-1.5 text-[#8e99a8] hover:text-white cursor-pointer">${iconSvg(X, 'w-4 h-4')}</button>
+        <!-- Direct live touch keyboard & console helper bar (streams keystrokes directly; no buffered OK submit) -->
+        <div id="mobile-input-wrap"
+          class="hidden absolute bottom-2 left-1/2 -translate-x-1/2 max-w-[calc(100vw-1rem)] bg-[#14181e]/95 border border-[#2c3543] px-2 py-1.5 flex items-center gap-1.5 z-20 select-none"
+          style="touch-action: none;">
+          <input id="mobile-text-input" type="text" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"
+            aria-label="Direct live game text input"
+            class="w-1 h-7 opacity-0 pointer-events-none shrink-0" />
+          <span class="hidden sm:inline text-[11px] font-mono-code text-[#8e99a8] pr-1">LIVE</span>
+          <button data-kbd-key="Tab" type="button" aria-label="Autocomplete (Tab)"
+            class="h-9 min-w-[44px] px-2.5 bg-[#1b212a] active:bg-[#334155] border border-[#334155] text-xs font-mono-code font-semibold text-[#e2e8f0] cursor-pointer">TAB</button>
+          <button data-kbd-key="ArrowUp" type="button" aria-label="History Previous"
+            class="h-9 min-w-[38px] px-2 bg-[#1b212a] active:bg-[#334155] border border-[#334155] text-sm font-mono-code font-semibold text-[#e2e8f0] cursor-pointer">▲</button>
+          <button data-kbd-key="ArrowDown" type="button" aria-label="History Next"
+            class="h-9 min-w-[38px] px-2 bg-[#1b212a] active:bg-[#334155] border border-[#334155] text-sm font-mono-code font-semibold text-[#e2e8f0] cursor-pointer">▼</button>
+          <button data-kbd-key="Backspace" type="button" aria-label="Backspace"
+            class="h-9 min-w-[40px] px-2 bg-[#1b212a] active:bg-[#334155] border border-[#334155] text-sm font-mono-code font-semibold text-[#e2e8f0] cursor-pointer">⌫</button>
+          <button data-kbd-key="Enter" type="button" aria-label="Enter"
+            class="h-9 min-w-[44px] px-2.5 bg-[#e8482b] active:bg-[#f0563a] text-sm font-mono-code font-semibold text-white cursor-pointer">↵</button>
+          <button data-kbd-key="Backquote" type="button" aria-label="Toggle Console"
+            class="h-9 min-w-[38px] px-2 bg-[#1b212a] active:bg-[#334155] border border-[#334155] text-sm font-mono-code font-semibold text-[#e2e8f0] cursor-pointer">~</button>
+          <button id="mobile-text-close" type="button" aria-label="Hide Keyboard"
+            class="h-9 min-w-[36px] px-2 text-[#8e99a8] hover:text-white cursor-pointer flex items-center justify-center">${iconSvg(X, 'w-4 h-4')}</button>
         </div>
 
         <!-- Subtle offline indicator -->
@@ -350,16 +376,13 @@ class Doom2DFApp {
         }
       },
       onShowKeyboard: (show) => {
-        if (show && !this.touchOverlay?.shouldBeVisible()) {
-          return;
-        }
-        this.mobileInputWrapEl.classList.toggle('hidden', !show);
         if (show) {
-          this.runtime.setCaptured(false);
-          this.mobileInputEl.focus();
+          if (!this.touchOverlay?.shouldAutoOpenVirtualKeyboard()) {
+            return;
+          }
+          this.touchKeyboard?.open();
         } else {
-          this.runtime.setCaptured(!this.drawerOpen);
-          this.canvas.focus();
+          this.touchKeyboard?.close();
         }
       },
       onP2PStateChange: (snap) => {
@@ -414,6 +437,27 @@ class Doom2DFApp {
       onNotify: (msg) => this.showToast(msg),
     });
 
+    this.touchKeyboard = new LiveTouchKeyboardController(
+      this.mobileInputWrapEl,
+      this.mobileInputEl,
+      {
+        sendKey: (code, down) => {
+          this.runtime.getInput().sendSyntheticKey(code, down);
+        },
+        sendText: (text) => {
+          this.runtime.getInput().sendTextString(text);
+        },
+        onVisibilityChange: (visible) => {
+          if (visible) {
+            this.runtime.setCaptured(false);
+          } else {
+            this.runtime.setCaptured(!this.drawerOpen);
+            this.canvas.focus();
+          }
+        },
+      }
+    );
+
     this.touchOverlay = new TouchGamepadOverlay(
       this.root.querySelector<HTMLElement>('#touch-overlay')!,
       this.touchMode,
@@ -422,17 +466,10 @@ class Doom2DFApp {
           this.runtime.getInput().sendSyntheticKey(code, down);
         },
         toggleTextInput: () => {
-          const willShow = this.mobileInputWrapEl.classList.contains('hidden');
-          this.mobileInputWrapEl.classList.toggle('hidden', !willShow);
-          if (willShow) {
-            this.runtime.setCaptured(false);
-            this.mobileInputEl.focus();
-          } else {
-            this.runtime.setCaptured(!this.drawerOpen);
-            this.canvas.focus();
-          }
+          this.touchKeyboard.toggle();
         },
-      }
+      },
+      this.touchSize
     );
   }
 
@@ -544,39 +581,6 @@ class Doom2DFApp {
       this.closeDrawer();
     });
 
-    // Virtual text input handlers
-    this.root.querySelector('#mobile-text-send')?.addEventListener('click', () => {
-      const val = this.mobileInputEl.value;
-      if (val) {
-        this.runtime.getInput().sendTextString(val);
-        this.mobileInputEl.value = '';
-      }
-      this.runtime.getInput().sendSyntheticKey('Enter', true);
-      this.runtime.getInput().sendSyntheticKey('Enter', false);
-      this.mobileInputWrapEl.classList.add('hidden');
-      this.runtime.setCaptured(!this.drawerOpen);
-      this.canvas.focus();
-    });
-
-    this.root.querySelector('#mobile-text-close')?.addEventListener('click', () => {
-      this.mobileInputWrapEl.classList.add('hidden');
-      this.runtime.setCaptured(!this.drawerOpen);
-      this.canvas.focus();
-    });
-
-    this.mobileInputEl.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter') {
-        e.preventDefault();
-        this.root.querySelector<HTMLButtonElement>('#mobile-text-send')?.click();
-      } else if (e.key === 'Escape') {
-        e.preventDefault();
-        this.root.querySelector<HTMLButtonElement>('#mobile-text-close')?.click();
-      } else if (e.key === 'Backspace' && this.mobileInputEl.value.length === 0) {
-        e.preventDefault();
-        this.runtime.getInput().sendSyntheticKey('Backspace', true);
-        this.runtime.getInput().sendSyntheticKey('Backspace', false);
-      }
-    });
   }
 
   private syncToggleButtons(): void {
@@ -695,7 +699,7 @@ class Doom2DFApp {
       return;
     }
 
-    this.mobileInputWrapEl.classList.add('hidden');
+    this.touchKeyboard?.close();
     this.runtime.setCaptured(false);
     this.overlayEl.classList.remove('hidden');
     const busy = status === 'loading-assets' || status === 'loading-wasm';
@@ -1076,11 +1080,13 @@ class Doom2DFApp {
     this.langExplicit = false;
     this.pixelScale = 'auto';
     this.touchMode = 'auto';
+    this.touchSize = 'md';
     this.volume = 0.85;
     this.muted = false;
     this.resetConfirmPending = false;
     this.runtime.setPixelScaleMode('auto');
     this.touchOverlay.setMode('auto');
+    this.touchOverlay.setSize('md');
     this.runtime.getAudio().setUserVolume(0.85);
     this.runtime.getAudio().setUserMuted(false);
     const volSlider = this.root.querySelector<HTMLInputElement>('#vol-slider');
@@ -1130,6 +1136,23 @@ class Doom2DFApp {
               .join('')}
           </div>
         </div>
+
+        <div class="flex items-center justify-between text-xs bg-[#0d0f12] border border-[#242b35] px-3 py-2">
+          <span class="text-[#94a3b8]">Touch Controls Size</span>
+          <div class="flex items-center border border-[#242b35] bg-[#14181e] font-mono-code text-[11px]">
+            ${(['sm', 'md', 'lg'] as TouchSize[])
+              .map(
+                (s) => `
+              <button data-touch-size="${s}" type="button"
+                class="touch-size-btn px-2.5 py-1 cursor-pointer ${
+                  s !== 'sm' ? 'border-l border-[#242b35]' : ''
+                } ${this.touchSize === s ? 'bg-[#e8482b] text-white font-semibold' : 'text-[#8e99a8] hover:text-white'}">
+                ${s.toUpperCase()}
+              </button>`
+              )
+              .join('')}
+          </div>
+        </div>
         ${
           this.runtime.isRunning()
             ? `<button id="btn-restart-ctrl" type="button"
@@ -1165,6 +1188,16 @@ class Doom2DFApp {
         this.touchMode = mode;
         localStorage.setItem('d2df_touch', mode);
         this.touchOverlay.setMode(mode);
+        this.renderControlsTab();
+      });
+    });
+
+    this.drawerBodyEl.querySelectorAll<HTMLButtonElement>('.touch-size-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const size = btn.dataset.touchSize as TouchSize;
+        this.touchSize = size;
+        localStorage.setItem('d2df_touch_size', size);
+        this.touchOverlay.setSize(size);
         this.renderControlsTab();
       });
     });
