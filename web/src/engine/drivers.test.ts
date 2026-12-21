@@ -353,6 +353,95 @@ describe('WebAudioHost Async Decode Race Guard & Channel Controls', () => {
       (globalThis as any).window = prevWin;
     }
   });
+
+  it('centers Doom2DF pan=0.0 across both stereo channels and maps [-1, +1] symmetrically', async () => {
+    expect(doomPanToWebAudio(0.0)).toBe(0);
+    expect(doomPanToWebAudio(-1.0)).toBe(-1);
+    expect(doomPanToWebAudio(1.0)).toBe(1);
+    expect(doomPanToWebAudio(-2.5)).toBe(-1);
+    expect(doomPanToWebAudio(2.5)).toBe(1);
+    expect(doomPanToWebAudio(Number.NaN)).toBe(0);
+
+    const panEvents: number[] = [];
+    const mockPanParam = {
+      value: 0,
+      setValueAtTime: vi.fn((v: number) => {
+        mockPanParam.value = v;
+        panEvents.push(v);
+      }),
+    };
+    class FakeStereoAudioContext {
+      state = 'running';
+      sampleRate = 44100;
+      currentTime = 0;
+      destination = {};
+      resume = vi.fn(async () => {});
+      close = vi.fn(async () => {});
+      createGain = () => ({
+        gain: { value: 1, setValueAtTime: vi.fn() },
+        connect: vi.fn(),
+        disconnect: vi.fn(),
+      });
+      createStereoPanner = () => ({
+        pan: mockPanParam,
+        connect: vi.fn(),
+        disconnect: vi.fn(),
+      });
+      createBufferSource = () => ({
+        buffer: null,
+        loop: false,
+        onended: null as null | (() => void),
+        connect: vi.fn(),
+        disconnect: vi.fn(),
+        start: vi.fn(),
+        stop: vi.fn(),
+      });
+      decodeAudioData = vi.fn(async () => ({ duration: 1.5, numberOfChannels: 2 } as unknown as AudioBuffer));
+    }
+
+    const prevWin = (globalThis as any).window;
+    (globalThis as any).window = {
+      AudioContext: FakeStereoAudioContext,
+    };
+
+    try {
+      const audio = new WebAudioHost();
+      const wasmMem = new WebAssembly.Memory({ initial: 1 });
+      audio.setMemory(wasmMem);
+      const wavBytes = new Uint8Array([0x52, 0x49, 0x46, 0x46, 0x24, 0x00, 0x00, 0x00]); // RIFF header
+      new Uint8Array(wasmMem.buffer).set(wavBytes, 64);
+
+      const imports = audio.createImports() as Record<string, (...args: any[]) => any>;
+      expect(imports.snd_init(0)).toBe(1);
+      expect(imports.snd_load_mem(1, 64, wavBytes.length, 0, 0)).toBe(1);
+
+      // Wait for async decodeAudioData promise inside snd_load_mem
+      await Promise.resolve();
+      await Promise.resolve();
+
+      // Centered sound (pan = 0.0) MUST play centered (StereoPanner pan === 0, never -1!)
+      const hCenter = imports.snd_play(1, 0.0, 1.0, 0);
+      expect(hCenter).toBeGreaterThan(0);
+      expect(panEvents.at(-1)).toBe(0);
+      expect(imports.snd_get_pan(hCenter)).toBe(0);
+
+      // Dynamic left/right panning updates StereoPanner accurately
+      imports.snd_set_pan(hCenter, -0.75);
+      expect(panEvents.at(-1)).toBeCloseTo(-0.75, 5);
+      expect(imports.snd_get_pan(hCenter)).toBeCloseTo(-0.75, 5);
+
+      imports.snd_set_pan(hCenter, 0.85);
+      expect(panEvents.at(-1)).toBeCloseTo(0.85, 5);
+
+      imports.snd_set_pan(hCenter, 0.0);
+      expect(panEvents.at(-1)).toBe(0);
+
+      // Invalid channel returns 0.0 (centered default), matching e_sound_web.inc
+      expect(imports.snd_get_pan(99999)).toBe(0);
+    } finally {
+      (globalThis as any).window = prevWin;
+    }
+  });
 });
 
 describe('InputHost Viewport Resize Synchronization', () => {
@@ -638,95 +727,6 @@ describe('TouchGamepadOverlay Pointer & Layout Controls', () => {
       (globalThis as any).window = prevWin;
       (globalThis as any).document = prevDoc;
       if (prevNavDesc) Object.defineProperty(globalThis, 'navigator', prevNavDesc);
-    }
-  });
-
-  it('centers Doom2DF pan=0.0 across both stereo channels and maps [-1, +1] symmetrically', async () => {
-    expect(doomPanToWebAudio(0.0)).toBe(0);
-    expect(doomPanToWebAudio(-1.0)).toBe(-1);
-    expect(doomPanToWebAudio(1.0)).toBe(1);
-    expect(doomPanToWebAudio(-2.5)).toBe(-1);
-    expect(doomPanToWebAudio(2.5)).toBe(1);
-    expect(doomPanToWebAudio(Number.NaN)).toBe(0);
-
-    const panEvents: number[] = [];
-    const mockPanParam = {
-      value: 0,
-      setValueAtTime: vi.fn((v: number) => {
-        mockPanParam.value = v;
-        panEvents.push(v);
-      }),
-    };
-    class FakeStereoAudioContext {
-      state = 'running';
-      sampleRate = 44100;
-      currentTime = 0;
-      destination = {};
-      resume = vi.fn(async () => {});
-      close = vi.fn(async () => {});
-      createGain = () => ({
-        gain: { value: 1, setValueAtTime: vi.fn() },
-        connect: vi.fn(),
-        disconnect: vi.fn(),
-      });
-      createStereoPanner = () => ({
-        pan: mockPanParam,
-        connect: vi.fn(),
-        disconnect: vi.fn(),
-      });
-      createBufferSource = () => ({
-        buffer: null,
-        loop: false,
-        onended: null as null | (() => void),
-        connect: vi.fn(),
-        disconnect: vi.fn(),
-        start: vi.fn(),
-        stop: vi.fn(),
-      });
-      decodeAudioData = vi.fn(async () => ({ duration: 1.5, numberOfChannels: 2 } as unknown as AudioBuffer));
-    }
-
-    const prevWin = (globalThis as any).window;
-    (globalThis as any).window = {
-      AudioContext: FakeStereoAudioContext,
-    };
-
-    try {
-      const audio = new WebAudioHost();
-      const wasmMem = new WebAssembly.Memory({ initial: 1 });
-      audio.setMemory(wasmMem);
-      const wavBytes = new Uint8Array([0x52, 0x49, 0x46, 0x46, 0x24, 0x00, 0x00, 0x00]); // RIFF header
-      new Uint8Array(wasmMem.buffer).set(wavBytes, 64);
-
-      const imports = audio.createImports() as Record<string, (...args: any[]) => any>;
-      expect(imports.snd_init(0)).toBe(1);
-      expect(imports.snd_load_mem(1, 64, wavBytes.length, 0, 0)).toBe(1);
-
-      // Wait for async decodeAudioData promise inside snd_load_mem
-      await Promise.resolve();
-      await Promise.resolve();
-
-      // Centered sound (pan = 0.0) MUST play centered (StereoPanner pan === 0, never -1!)
-      const hCenter = imports.snd_play(1, 0.0, 1.0, 0);
-      expect(hCenter).toBeGreaterThan(0);
-      expect(panEvents.at(-1)).toBe(0);
-      expect(imports.snd_get_pan(hCenter)).toBe(0);
-
-      // Dynamic left/right panning updates StereoPanner accurately
-      imports.snd_set_pan(hCenter, -0.75);
-      expect(panEvents.at(-1)).toBeCloseTo(-0.75, 5);
-      expect(imports.snd_get_pan(hCenter)).toBeCloseTo(-0.75, 5);
-
-      imports.snd_set_pan(hCenter, 0.85);
-      expect(panEvents.at(-1)).toBeCloseTo(0.85, 5);
-
-      imports.snd_set_pan(hCenter, 0.0);
-      expect(panEvents.at(-1)).toBe(0);
-
-      // Invalid channel returns 0.0 (centered default), matching e_sound_web.inc
-      expect(imports.snd_get_pan(99999)).toBe(0);
-    } finally {
-      (globalThis as any).window = prevWin;
     }
   });
 });
