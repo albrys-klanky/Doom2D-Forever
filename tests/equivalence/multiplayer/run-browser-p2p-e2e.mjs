@@ -395,10 +395,21 @@ async function main() {
         15000,
         'WebGL2 canvas sized'
       );
-      await sleep(1000);
-      const spNonBlack = await host.measureCanvasNonBlackPct();
-      const spLogs = await host.getEngineLogs();
+      await host.openDrawerTab('controls');
+      const spLogs = await (async () => {
+        const deadline = Date.now() + 25000;
+        let last = '';
+        while (Date.now() < deadline) {
+          last = await host.evalExpr('document.querySelector("#engine-log-box")?.innerText || ""', false);
+          if (last.includes('Entering the main loop')) return last;
+          await sleep(250);
+        }
+        return last;
+      })();
       assert.ok(spLogs.includes('Entering the main loop'), `Singleplayer engine did not enter main loop:\n${spLogs.slice(-500)}`);
+      await host.evalExpr('document.querySelector("#btn-close-drawer")?.click()', false);
+      await sleep(600);
+      const spNonBlack = await host.measureCanvasNonBlackPct();
       assert.ok(spNonBlack >= 10, `Singleplayer viewport appears blank (${spNonBlack}% non-black)`);
       console.log(`PASS [B1] Singleplayer running (nonBlack=${spNonBlack}%, logLines=${spLogs.split('\n').length})`);
 
