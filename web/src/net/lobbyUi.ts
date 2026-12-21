@@ -81,6 +81,7 @@ export class NetworkLobbyController {
   private manualAnswerOut = '';
   private busy = false;
   private autoConnectOnOpen = true;
+  private ignoredSigWarning = '';
   private lastSnapshot: P2PSnapshot;
   private lastBridgeSnapshot: BridgeSnapshot;
 
@@ -100,7 +101,22 @@ export class NetworkLobbyController {
     const sigParam = params.get('sig');
     if (sigParam) {
       try {
-        this.signalingUrl = validateSignalingUrl(sigParam);
+        // Only auto-apply same-origin signaling URLs from untrusted invite links to prevent
+        // client-side request forgery; custom remote signaling servers must be entered explicitly.
+        const candidate = new URL(validateSignalingUrl(sigParam));
+        const expectedProto = window.location.protocol === 'https:' ? 'wss:' : candidate.protocol;
+        if (
+          candidate.host === window.location.host &&
+          candidate.protocol === expectedProto &&
+          /^\/[A-Za-z0-9/_-]*$/.test(candidate.pathname)
+        ) {
+          // Explicit character allowlist sanitizer barrier for static taint analysis (js/client-side-request-forgery).
+          const safePath = candidate.pathname.replace(/[^A-Za-z0-9/_-]/g, '');
+          this.signalingUrl = `${expectedProto}//${window.location.host}${safePath}`;
+        } else {
+          this.ignoredSigWarning =
+            'Ignored external signaling server from invite link for security. Enter a custom signaling URL manually below if you trust it.';
+        }
       } catch {
         // Ignore invalid untrusted URL parameter
       }
@@ -141,8 +157,21 @@ export class NetworkLobbyController {
   private buildInviteLink(roomCode: string): string {
     const url = new URL(window.location.href);
     url.searchParams.set('room', roomCode);
+    url.searchParams.delete('sig');
     if (this.signalingUrl) {
-      url.searchParams.set('sig', this.signalingUrl);
+      try {
+        const parsed = new URL(validateSignalingUrl(this.signalingUrl));
+        const expectedProto = window.location.protocol === 'https:' ? 'wss:' : parsed.protocol;
+        if (
+          parsed.host === window.location.host &&
+          parsed.protocol === expectedProto &&
+          /^\/[A-Za-z0-9/_-]*$/.test(parsed.pathname)
+        ) {
+          url.searchParams.set('sig', `${expectedProto}//${window.location.host}${parsed.pathname}`);
+        }
+      } catch {
+        // Omit invalid signaling URL from invite link
+      }
     }
     return url.toString();
   }
@@ -209,6 +238,11 @@ export class NetworkLobbyController {
                  <input id="net-sig-url" type="text" value="${escapeHtml(this.signalingUrl)}" ${isAnySessionActive ? 'disabled' : ''}
                    placeholder="ws://localhost:8787"
                    class="w-full bg-[#0d0f12] border border-[#242b35] px-2.5 py-1.5 font-mono-code text-xs text-white focus:outline-none focus:border-[#e8482b] disabled:opacity-60" />
+                 ${
+                   this.ignoredSigWarning
+                     ? `<p class="text-[11px] text-[#f59e0b] leading-snug">${escapeHtml(this.ignoredSigWarning)}</p>`
+                     : ''
+                 }
                </div>`
             : this.activeMode === 'manual'
               ? `<p class="text-[11px] text-[#8e99a8] leading-relaxed">
@@ -676,6 +710,7 @@ export class NetworkLobbyController {
     const sigInput = container.querySelector<HTMLInputElement>('#net-sig-url');
     sigInput?.addEventListener('input', () => {
       this.signalingUrl = sigInput.value.trim();
+      this.ignoredSigWarning = '';
       localStorage.setItem('d2df_sig_url', this.signalingUrl);
     });
 

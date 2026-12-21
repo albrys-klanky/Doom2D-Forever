@@ -40,7 +40,7 @@ function copyAssetsIntoSandbox(sandboxDir) {
 function runNative(sandboxDir, extraArgs, timeoutMs = 15000) {
   return new Promise((resolve, reject) => {
     const args = ['--rw-dir', sandboxDir, '--ro-dir', sandboxDir, '--con-stdout', ...extraArgs];
-    const child = spawn(NATIVE_BIN, args, { stdio: ['ignore', 'pipe', 'pipe'] });
+    const child = spawn(NATIVE_BIN, args, { cwd: sandboxDir, stdio: ['ignore', 'pipe', 'pipe'] });
     const chunks = [];
     child.stdout.on('data', (d) => chunks.push(d));
     child.stderr.on('data', (d) => chunks.push(d));
@@ -113,8 +113,8 @@ async function main() {
   assert.ok(fs.existsSync(path.join(ASSETS_DIR, 'data/game.pk3')), `Missing DF-Assets in: ${ASSETS_DIR}`);
 
   const compiledModule = await WebAssembly.compile(fs.readFileSync(WASM_BIN));
-  // Lowercase path required because Doom2DF's -exec parser lowercases filenames
-  const tmpBase = path.join(os.tmpdir(), `d2df-sp-equiv-${Date.now()}-${process.pid}`);
+  // Use mkdtempSync (mode 0700) and pass relative lowercase -exec paths via cwd
+  const tmpBase = fs.mkdtempSync(path.join(os.tmpdir(), 'd2df-sp-equiv-'));
 
   try {
     const nativeDir = path.join(tmpBase, 'native');
@@ -145,7 +145,7 @@ async function main() {
     fs.writeFileSync(path.join(wasmDir, 'sp_test.cfg'), cp1251Script);
 
     console.log('=== [SP1-SP4] Running Native Doom2DF (reference) ===');
-    const natRes = await runNative(nativeDir, ['-exec', path.join(nativeDir, 'sp_test.cfg')]);
+    const natRes = await runNative(nativeDir, ['-exec', 'sp_test.cfg']);
 
     console.log('=== [SP1-SP4] Running WASM Doom2DF.wasm ===');
     const wasmRes = await runWasm(wasmDir, ['-exec', '/sp_test.cfg'], compiledModule);
@@ -197,7 +197,7 @@ async function main() {
       const mScript = Buffer.from(encodeCp1251(`g_gamemode DM\ngame doom2d.pk3 ${mapName} 1\nquit\n`));
       fs.writeFileSync(path.join(nativeDir, `m_${mapName.toLowerCase()}.cfg`), mScript);
       fs.writeFileSync(path.join(wasmDir, `m_${mapName.toLowerCase()}.cfg`), mScript);
-      const n2 = await runNative(nativeDir, ['-exec', path.join(nativeDir, `m_${mapName.toLowerCase()}.cfg`)]);
+      const n2 = await runNative(nativeDir, ['-exec', `m_${mapName.toLowerCase()}.cfg`]);
       const w2 = await runWasm(wasmDir, ['-exec', `/m_${mapName.toLowerCase()}.cfg`], compiledModule);
       assertNoFatalCrash(`Native ${mapName}`, n2.text);
       assertNoFatalCrash(`WASM ${mapName}`, w2.text);
