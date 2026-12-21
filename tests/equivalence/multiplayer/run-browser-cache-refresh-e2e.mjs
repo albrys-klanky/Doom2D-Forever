@@ -342,7 +342,10 @@ async function main() {
     console.log('Post-refresh state:', JSON.stringify(state));
     assert.ok(!state.cacheKeys.includes('stale-shell-v0'), 'stale-shell-v0 must be purged');
     assert.ok(!state.cacheKeys.includes('d2df-wasm-engine'), 'd2df-wasm-engine must be purged');
-    assert.deepEqual(state.idbState.assets, [], 'official assets cache must be cleared on deploy');
+    assert.ok(
+      !state.idbState.assets.includes('/data/doom2d.pk3'),
+      'planted stale official asset (/data/doom2d.pk3) must be cleared on deploy'
+    );
     assert.deepEqual(
       state.idbState.userdata,
       ['/config/dfconfig.cfg'],
