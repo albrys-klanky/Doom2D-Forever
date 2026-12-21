@@ -50,9 +50,11 @@ export class NetworkLobbyController {
     (localStorage.getItem('d2df_net_mode') as LobbyTabMode) || 'manual';
   private signalingUrl: string =
     localStorage.getItem('d2df_sig_url') ||
+    (import.meta.env.VITE_DEFAULT_SIGNALING_URL || '').trim() ||
     `${window.location.protocol === 'https:' ? 'wss' : 'ws'}://${window.location.hostname || 'localhost'}:8787`;
   private bridgeUrl: string =
     localStorage.getItem('d2df_bridge_url') ||
+    (import.meta.env.VITE_DEFAULT_BRIDGE_URL || '').trim() ||
     `${window.location.protocol === 'https:' ? 'wss' : 'ws'}://${window.location.hostname || 'localhost'}:8788`;
   private bridgeTargetInput: string =
     localStorage.getItem('d2df_bridge_target') || '127.0.0.1:25666';
@@ -125,6 +127,34 @@ export class NetworkLobbyController {
 
   hasInviteRoom(): boolean {
     return isValidRoomCode(this.joinRoomInput);
+  }
+
+  resetToDefaults(): void {
+    this.activeMode = 'manual';
+    this.signalingUrl =
+      (import.meta.env.VITE_DEFAULT_SIGNALING_URL || '').trim() ||
+      `${window.location.protocol === 'https:' ? 'wss' : 'ws'}://${window.location.hostname || 'localhost'}:8787`;
+    this.bridgeUrl =
+      (import.meta.env.VITE_DEFAULT_BRIDGE_URL || '').trim() ||
+      `${window.location.protocol === 'https:' ? 'wss' : 'ws'}://${window.location.hostname || 'localhost'}:8788`;
+    this.bridgeTargetInput = '127.0.0.1:25666';
+    this.bridgePassword = '';
+    this.bridgeToken = '';
+    this.bridgeCertHash = '';
+    this.hybridHostEnabled = false;
+    this.iceServersRaw = 'stun:stun.l.google.com:19302\nstun:stun1.l.google.com:19302';
+    this.hostWad = 'doom2d.pk3';
+    this.hostMap = 'MAP01';
+    this.hostMode = 'DM';
+    this.hostName = 'Doom2DF Web';
+    this.joinRoomInput = '';
+    this.pendingManualPeerId = '';
+    this.pendingManualPeerIp = '';
+    this.manualOfferOut = '';
+    this.manualAnswerIn = '';
+    this.manualOfferIn = '';
+    this.manualAnswerOut = '';
+    this.runtime.getP2P().setIceServers(parseIceServerUrls(this.iceServersRaw));
   }
 
   onSnapshot(snap: P2PSnapshot): void {
@@ -718,6 +748,7 @@ export class NetworkLobbyController {
     bridgeUrlIn?.addEventListener('input', () => {
       this.bridgeUrl = bridgeUrlIn.value.trim();
       localStorage.setItem('d2df_bridge_url', this.bridgeUrl);
+      this.runtime.getAutoProxy().setBridgeUrl(this.bridgeUrl);
     });
 
     const bridgeTargetIn = container.querySelector<HTMLInputElement>('#net-bridge-target');
@@ -734,6 +765,7 @@ export class NetworkLobbyController {
     const bridgeTokenIn = container.querySelector<HTMLInputElement>('#net-bridge-token');
     bridgeTokenIn?.addEventListener('input', () => {
       this.bridgeToken = bridgeTokenIn.value.trim();
+      this.runtime.getAutoProxy().setBridgeToken(this.bridgeToken);
     });
 
     const bridgeCertIn = container.querySelector<HTMLInputElement>('#net-bridge-certhash');

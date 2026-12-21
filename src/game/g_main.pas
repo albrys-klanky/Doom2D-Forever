@@ -570,8 +570,10 @@ begin
 end;
 
 procedure Main();
-{$IFDEF ENABLE_HOLMES}
 var
+  i: Integer;
+  langArg: AnsiString;
+{$IFDEF ENABLE_HOLMES}
   flexloaded: Boolean;
 {$ENDIF}
 begin
@@ -584,6 +586,27 @@ begin
   g_Options_SetDefault();
   g_Options_SetDefaultVideo();
   g_Console_SysInit();
+  // Apply --lang after g_Console_SysInit() so explicit CLI flags override persisted dfconfig.cfg
+  i := 1;
+  while i <= ParamCount() do
+  begin
+    if ((ParamStr(i) = '--lang') or (ParamStr(i) = '-lang')) and (i < ParamCount()) then
+    begin
+      i += 1;
+      langArg := LowerCase(ParamStr(i));
+      if langArg = 'russian' then
+      begin
+        gLanguage := LANGUAGE_RUSSIAN;
+        gAskLanguage := False;
+      end
+      else if langArg = 'english' then
+      begin
+        gLanguage := LANGUAGE_ENGLISH;
+        gAskLanguage := False;
+      end;
+    end;
+    i += 1;
+  end;
   if not sys_SetDisplayMode(gRC_Width, gRC_Height, gBPP, gRC_FullScreen, gRC_Maximized, False) then
     Raise Exception.Create('Failed to set videomode on startup.');
 

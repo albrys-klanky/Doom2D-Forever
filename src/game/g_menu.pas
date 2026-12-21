@@ -93,6 +93,12 @@ end;
 
 
 procedure ProcSelectModel(Sender: TGUIControl); forward;
+procedure ProcApplyOptions(); forward;
+
+procedure ProcApplyOptionsCB(Sender: TGUIControl);
+begin
+  ProcApplyOptions();
+end;
 
 procedure ProcApplyOptions();
 var
@@ -901,7 +907,15 @@ begin
     WAD := TGUIFileListBox(GetControl('lsWAD')).SelectedItem();
     TwoPlayers := TGUISwitch(GetControl('swPlayers')).ItemIndex = 1;
   end;
+  if WAD = '' then
+  begin
+    e_WriteLog('Cannot start campaign: no megawad selected', TMsgType.Warning);
+    g_Console_Add('ERROR: no megawad selected', True);
+    Exit;
+  end;
   WAD := e_FindWadRel(MegawadDirs, WAD);
+  while (Length(WAD) >= 2) and (WAD[1] = '/') and (WAD[2] = '/') do
+    Delete(WAD, 1, 1);
 
   if TwoPlayers then
     n := 2
@@ -1271,9 +1285,14 @@ var
   s: ShortString;
 {$IFDEF ENABLE_SOUND}
   snd: TPlayableSound;
+{$IFDEF USE_WEB}
+  maxWaitTicks: Int64;
+{$ENDIF}
 {$ENDIF}
   res: Boolean;
 begin
+  g_Console_WriteGameConfig();
+
 {$IFDEF ENABLE_SOUND}
   g_Game_StopAllSounds(True);
   case (Random(18)) of
@@ -1305,7 +1324,13 @@ begin
     if res then
     begin
       snd.Play(True);
+{$IFDEF USE_WEB}
+      maxWaitTicks := sys_GetTicks() + 650;
+      while snd.IsPlaying() and (sys_GetTicks() < maxWaitTicks) do
+        sys_Delay(10);
+{$ELSE}
       repeat until not snd.IsPlaying();
+{$ENDIF}
     end;
   finally
     snd.Destroy();
@@ -1379,16 +1404,34 @@ begin
 end;
 
 procedure ProcSinglePlayer (n: Integer);
-  var wad, map: AnsiString;
+  var wad, altWad, map: AnsiString;
+      found: Boolean;
 begin
   assert(n >= 1);
   wad := g_ExtractWadName(gDefaultMegawadStart);
   map := g_ExtractFilePathName(gDefaultMegawadStart);
-  if e_FindResource(AllMapDirs, wad) then
+  found := e_FindResource(AllMapDirs, wad);
+  if (not found) and (LowerCase(ExtractFileExt(wad)) = '.wad') then
+  begin
+    altWad := ChangeFileExt(wad, '.pk3');
+    if e_FindResource(AllMapDirs, altWad) then
+    begin
+      wad := altWad;
+      found := True;
+    end;
+  end;
+  if found then
   begin
     wad := ExpandFileName(wad);
-    g_Game_StartSingle(wad + ':\' + map, n > 1, n)
+    while (Length(wad) >= 2) and (wad[1] = '/') and (wad[2] = '/') do
+      Delete(wad, 1, 1);
+    g_Game_StartSingle(wad + ':\' + map, n > 1, n);
   end
+  else
+  begin
+    e_LogWritefln('Cannot start singleplayer: megawad "%s" not found', [wad]);
+    g_Console_Add(Format('ERROR: megawad "%s" not found', [wad]), True);
+  end;
 end;
 
 procedure ProcSingle1Player;
@@ -2150,6 +2193,7 @@ begin
   gLanguage := LANGUAGE_RUSSIAN;
   gLanguageChange := True;
   gAskLanguage := False;
+  g_Console_WriteGameConfig();
 end;
 
 procedure ProcSetFirstEnglishLanguage;
@@ -2157,6 +2201,7 @@ begin
   gLanguage := LANGUAGE_ENGLISH;
   gLanguageChange := True;
   gAskLanguage := False;
+  g_Console_WriteGameConfig();
 end;
 
 procedure ProcRecallAddress();
@@ -2275,6 +2320,7 @@ begin
     end;
   end;
 
+  Menu.OnClose := @ProcApplyOptions;
   Menu.DefControl := 'mOptionsPlayers'+s+'Menu';
 end;
 
@@ -3063,6 +3109,7 @@ begin
     AddText(_lc[I_MENU_VIDEO_NEED_RESTART], Round(gScreenWidth*0.6));
     ReAlign();
   end;
+  Menu.OnClose := @ProcApplyOptions;
   Menu.DefControl := 'mOptionsVideoMenu';
 
   Menu := g_GUI_AddWindow(TGUIWindow.Create('OptionsVideoResMenu'));
@@ -3150,6 +3197,7 @@ begin
     end;
     ReAlign();
   end;
+  Menu.OnClose := @ProcApplyOptions;
   Menu.DefControl := 'mOptionsSoundMenu';
 {$ENDIF}
 
@@ -3268,6 +3316,7 @@ begin
     end;
     ReAlign();
   end;
+  Menu.OnClose := @ProcApplyOptions;
   Menu.DefControl := 'mOptionsGameMenu';
 
   Menu := g_GUI_AddWindow(TGUIWindow.Create('OptionsControlsMenu'));
@@ -3295,6 +3344,7 @@ begin
       AddButton(nil, _lc[I_MENU_CONTROL_TOUCH], 'OptionsControlsTouchMenu');
     end;
   end;
+  Menu.OnClose := @ProcApplyOptions;
   Menu.DefControl := 'mOptionsControlsMenu';
 
   Menu := g_GUI_AddWindow(TGUIWindow.Create('OptionsControlsP1Menu'));
@@ -3313,6 +3363,7 @@ begin
     AddKeyRead2(_lc[I_MENU_CONTROL_STRAFE]).Name := _lc[I_MENU_CONTROL_STRAFE];
     AddKeyRead2(_lc[I_MENU_CONTROL_DROPFLAG]).Name := _lc[I_MENU_CONTROL_DROPFLAG];
   end;
+  Menu.OnClose := @ProcApplyOptions;
   Menu.DefControl := 'mOptionsControlsP1Menu';
 
   Menu := g_GUI_AddWindow(TGUIWindow.Create('OptionsControlsP1MenuWeapons'));
@@ -3323,6 +3374,7 @@ begin
       AddKeyRead2(_lc[TStrings_Locale(Cardinal(I_GAME_WEAPON0) + i)]).Name :=
         _lc[TStrings_Locale(Cardinal(I_GAME_WEAPON0) + i)];
   end;
+  Menu.OnClose := @ProcApplyOptions;
   Menu.DefControl := 'mOptionsControlsP1MenuWeapons';
 
   Menu := g_GUI_AddWindow(TGUIWindow.Create('OptionsControlsP2Menu'));
@@ -3341,6 +3393,7 @@ begin
     AddKeyRead2(_lc[I_MENU_CONTROL_STRAFE]).Name := _lc[I_MENU_CONTROL_STRAFE];
     AddKeyRead2(_lc[I_MENU_CONTROL_DROPFLAG]).Name := _lc[I_MENU_CONTROL_DROPFLAG];
   end;
+  Menu.OnClose := @ProcApplyOptions;
   Menu.DefControl := 'mOptionsControlsP2Menu';
 
   Menu := g_GUI_AddWindow(TGUIWindow.Create('OptionsControlsP2MenuWeapons'));
@@ -3351,6 +3404,7 @@ begin
       AddKeyRead2(_lc[TStrings_Locale(Cardinal(I_GAME_WEAPON0) + i)]).Name :=
         _lc[TStrings_Locale(Cardinal(I_GAME_WEAPON0) + i)];
   end;
+  Menu.OnClose := @ProcApplyOptions;
   Menu.DefControl := 'mOptionsControlsP2MenuWeapons';
 
   Menu := g_GUI_AddWindow(TGUIWindow.Create('OptionsControlsJoystickMenu'));
@@ -3364,6 +3418,7 @@ begin
         Max := 20
       end
   end;
+  Menu.OnClose := @ProcApplyOptions;
   Menu.DefControl := 'mOptionsControlsJoystickMenu';
 
   Menu := g_GUI_AddWindow(TGUIWindow.Create('OptionsControlsTouchMenu'));
@@ -3403,6 +3458,7 @@ begin
       OnChange := @ProcChangeTouchSettings;
     end;
   end;
+  Menu.OnClose := @ProcApplyOptions;
   Menu.DefControl := 'mOptionsControlsTouchMenu';
 
   Menu := g_GUI_AddWindow(TGUIWindow.Create('OptionsPlayersMenu'));
@@ -3412,6 +3468,7 @@ begin
     AddButton(nil, _lc[I_MENU_PLAYER_1], 'OptionsPlayersP1Menu');
     AddButton(nil, _lc[I_MENU_PLAYER_2], 'OptionsPlayersP2Menu');
   end;
+  Menu.OnClose := @ProcApplyOptions;
   Menu.DefControl := 'mOptionsPlayersMenu';
 
   CreatePlayerOptionsMenu('P1');
@@ -3478,6 +3535,7 @@ begin
     end;
     ReAlign();
   end;
+  Menu.OnClose := @ProcApplyOptions;
   Menu.DefControl := 'mOptionsPlayersP1WeaponMenu';
 
   Menu := g_GUI_AddWindow(TGUIWindow.Create('OptionsPreferencesP1WeaponMenu'));
@@ -3506,6 +3564,7 @@ begin
       ItemIndex := WP_LAST + 1;
     end;
   end;
+  Menu.OnClose := @ProcApplyOptions;
   Menu.DefControl := 'mOptionsPreferencesP1WeaponMenu';
 
   Menu := g_GUI_AddWindow(TGUIWindow.Create('OptionsPlayersP2WeaponMenu'));
@@ -3535,6 +3594,7 @@ begin
     end;
     ReAlign();
   end;
+  Menu.OnClose := @ProcApplyOptions;
   Menu.DefControl := 'mOptionsPlayersP2WeaponMenu';
 
   Menu := g_GUI_AddWindow(TGUIWindow.Create('OptionsPreferencesP2WeaponMenu'));
@@ -3563,6 +3623,7 @@ begin
       ItemIndex := WP_LAST + 1;
     end;
   end;
+  Menu.OnClose := @ProcApplyOptions;
   Menu.DefControl := 'mOptionsPreferencesP2WeaponMenu';
 
   Menu := g_GUI_AddWindow(TGUIWindow.Create('OptionsLanguageMenu'));
@@ -3573,6 +3634,7 @@ begin
     AddButton(@ProcSetEnglishLanguage, _lc[I_MENU_LANGUAGE_ENGLISH]);
     ReAlign();
   end;
+  Menu.OnClose := @ProcApplyOptions;
   Menu.DefControl := 'mOptionsLanguageMenu';
 
   Menu := CreateYNMenu('DefaultOptionsMenu', _lc[I_MENU_SET_DEFAULT_PROMPT], Round(gScreenWidth*0.6),
@@ -4020,8 +4082,9 @@ end;
 
 procedure g_Menu_Reset();
 var
-  ex: Boolean;
+  ex, wasAskLang: Boolean;
 begin
+  wasAskLang := (g_ActiveWindow <> nil) and (g_ActiveWindow.Name = 'FirstLanguageMenu');
   g_GUI_SaveMenuPos();
   ex := g_GUI_Destroy();
 
@@ -4035,6 +4098,13 @@ begin
       g_Game_SetDebugMode();
 
     g_GUI_LoadMenuPos();
+    if wasAskLang and (g_ActiveWindow = nil) then
+    begin
+      if gAskLanguage then
+        g_Menu_AskLanguage()
+      else if (not gGameOn) and (gState = STATE_MENU) then
+        g_GUI_ShowWindow('MainMenu');
+    end;
   end;
 end;
 

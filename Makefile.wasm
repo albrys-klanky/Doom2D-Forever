@@ -216,7 +216,16 @@ test-multiplayer: wasm-web native-headless bridge
 test-visual: web-build native-opengl native-headless bridge
 	node tests/equivalence/visual/run-visual-equivalence.mjs
 
-test-equivalence: test-upstream test-core test-web test-bridge test-singleplayer test-multiplayer test-visual
+test-browser-p2p: web-build
+	node tests/equivalence/multiplayer/run-browser-p2p-e2e.mjs
+
+test-browser-ux: web-build
+	node tests/equivalence/multiplayer/run-browser-ux-e2e.mjs
+
+test-live-crossplay: web-build native-headless bridge
+	node tests/equivalence/multiplayer/run-live-crossplay-e2e.mjs
+
+test-equivalence: test-upstream test-core test-web test-bridge test-singleplayer test-multiplayer test-visual test-browser-p2p test-browser-ux
 
 clean:
 	rm -rf build

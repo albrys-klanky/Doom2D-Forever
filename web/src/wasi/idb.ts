@@ -92,11 +92,41 @@ export async function putUserFile(rec: UserFileRecord): Promise<void> {
   });
 }
 
+export async function getUserFile(path: string): Promise<UserFileRecord | undefined> {
+  const db = await openDb();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(STORE_USER, 'readonly');
+    const req = tx.objectStore(STORE_USER).get(path);
+    req.onsuccess = () => resolve(req.result as UserFileRecord | undefined);
+    req.onerror = () => reject(req.error);
+  });
+}
+
 export async function deleteUserFile(path: string): Promise<void> {
   const db = await openDb();
   return new Promise((resolve, reject) => {
     const tx = db.transaction(STORE_USER, 'readwrite');
     tx.objectStore(STORE_USER).delete(path);
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+  });
+}
+
+export async function clearUserFiles(): Promise<void> {
+  const db = await openDb();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(STORE_USER, 'readwrite');
+    tx.objectStore(STORE_USER).clear();
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+  });
+}
+
+export async function clearCachedAssets(): Promise<void> {
+  const db = await openDb();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(STORE_ASSETS, 'readwrite');
+    tx.objectStore(STORE_ASSETS).clear();
     tx.oncomplete = () => resolve();
     tx.onerror = () => reject(tx.error);
   });

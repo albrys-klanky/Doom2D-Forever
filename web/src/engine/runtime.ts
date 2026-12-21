@@ -8,6 +8,7 @@ import {
   BridgeClient,
   type BridgeSnapshot,
 } from '../net/bridge';
+import { AutoProxyPool } from '../net/autoProxy';
 import { DEFAULT_GAME_PORT, ipv4ToBe, NetRouter, VIRTUAL_HOST_IP } from '../net/router';
 import { P2PNetworkManager, type P2PSnapshot } from '../net/webrtc';
 import { deleteUserFile, putUserFile } from '../wasi/idb';
@@ -104,6 +105,7 @@ export class Doom2DFRuntime {
   private netRouter: NetRouter;
   private p2p: P2PNetworkManager;
   private bridge: BridgeClient;
+  private autoProxy: AutoProxyPool;
   private asyncify: AsyncifyRunner | null = null;
   private compiledModule: WebAssembly.Module | null = null;
   private startPerfTime = 0;
@@ -111,6 +113,7 @@ export class Doom2DFRuntime {
   private runId = 0;
   private runPromise: Promise<void> | null = null;
   private cmdQueue: string[] = [];
+  private pendingPersistOps = new Set<Promise<void>>();
 
   constructor(canvas: HTMLCanvasElement, callbacks: RuntimeCallbacks = {}) {
     this.canvas = canvas;
@@ -155,6 +158,19 @@ export class Doom2DFRuntime {
         this.callbacks.onBridgeError?.(msg);
       },
     });
+    const storedBridgeUrl =
+      typeof localStorage !== 'undefined' ? localStorage.getItem('d2df_bridge_url') : null;
+    const defaultBridgeUrl = (storedBridgeUrl || import.meta.env.VITE_DEFAULT_BRIDGE_URL || '').trim();
+    this.autoProxy = new AutoProxyPool(this.netRouter, {
+      bridgeUrl: defaultBridgeUrl || undefined,
+      onError: (msg) => {
+        this.callbacks.onLog?.('stderr', `[AutoProxy] ${msg}`);
+      },
+    });
+    this.netRouter.setHostResolver((name) => this.autoProxy.resolveHostname(name));
+    this.netRouter.setAutoProxyHandler((dst, port, src, payload) =>
+      this.autoProxy.sendOutbound(dst, port, src, payload)
+    );
     this.inputHost = new InputHost(canvas, {
       onUnlockAudio: () => this.audioHost.unlock(),
       onGamepadChange: (count) => this.callbacks.onGamepadChange?.(count),
@@ -189,6 +205,10 @@ export class Doom2DFRuntime {
 
   getBridge(): BridgeClient {
     return this.bridge;
+  }
+
+  getAutoProxy(): AutoProxyPool {
+    return this.autoProxy;
   }
 
   isRunning(): boolean {
@@ -280,7 +300,19 @@ export class Doom2DFRuntime {
     return manifest;
   }
 
-  async start(opts: { lang: 'Russian' | 'English'; execScript?: string }): Promise<void> {
+  private trackPersist(op: Promise<void>): void {
+    this.pendingPersistOps.add(op);
+    void op.finally(() => {
+      this.pendingPersistOps.delete(op);
+    });
+  }
+
+  async flushPersistence(): Promise<void> {
+    if (this.pendingPersistOps.size === 0) return;
+    await Promise.allSettled(Array.from(this.pendingPersistOps));
+  }
+
+  async start(opts: { lang?: 'Russian' | 'English'; execScript?: string } = {}): Promise<void> {
     const myRunId = ++this.runId;
     if (this.running || this.asyncify || this.runPromise) {
       await this.stopInternal(false);
@@ -297,23 +329,26 @@ export class Doom2DFRuntime {
       '--ro-dir',
       '/',
       '--con-stdout',
-      '--lang',
-      opts.lang,
+      ...(opts.lang ? ['--lang', opts.lang] : []),
       ...(opts.execScript ? ["-exec", "/scene.cfg"] : []),
     ];
 
     const vfs = new WasiVfs(args, ['HOME=/', 'LANG=C'], {
       onLog: (stream, line) => this.callbacks.onLog?.(stream, line),
       onPersistWrite: (path, bytes) => {
-        void putUserFile({
-          path,
-          bytes,
-          isCustomWad: false,
-          updatedAt: Date.now(),
-        }).then(() => this.callbacks.onUserDataChanged?.());
+        this.trackPersist(
+          putUserFile({
+            path,
+            bytes,
+            isCustomWad: false,
+            updatedAt: Date.now(),
+          }).then(() => this.callbacks.onUserDataChanged?.())
+        );
       },
       onPersistDelete: (path) => {
-        void deleteUserFile(path).then(() => this.callbacks.onUserDataChanged?.());
+        this.trackPersist(
+          deleteUserFile(path).then(() => this.callbacks.onUserDataChanged?.())
+        );
       },
     });
     if (opts.execScript) {
@@ -378,6 +413,7 @@ export class Doom2DFRuntime {
           if (w >= 320 && h >= 200) {
             if (this.canvas.width !== w) this.canvas.width = w;
             if (this.canvas.height !== h) this.canvas.height = h;
+            this.inputHost.markEngineSize(w, h);
           }
           if (fullscreen !== 0 && !document.fullscreenElement) {
             void this.canvas.parentElement?.requestFullscreen?.().catch(() => {});
@@ -390,6 +426,7 @@ export class Doom2DFRuntime {
           if (!wasmMemory) return;
           this.inputHost.syncCanvasResolution(false);
           const { width, height } = this.inputHost.getCanvasSize();
+          this.inputHost.markEngineSize(width, height);
           const dv = new DataView(wasmMemory.buffer);
           if (wPtr) dv.setInt32(wPtr, width, true);
           if (hPtr) dv.setInt32(hPtr, height, true);
@@ -457,14 +494,18 @@ export class Doom2DFRuntime {
         .run(() => {
           this.inputHost.pollGamepads();
         })
-        .then(() => {
+        .then(async () => {
           if (myRunId !== this.runId) return;
           this.cleanupAfterExit();
+          await this.flushPersistence();
+          if (myRunId !== this.runId) return;
           this.callbacks.onStatus?.('stopped', 'Game exited.');
         })
-        .catch((err: unknown) => {
+        .catch(async (err: unknown) => {
           if (myRunId !== this.runId) return;
           this.cleanupAfterExit();
+          await this.flushPersistence();
+          if (myRunId !== this.runId) return;
           if (err instanceof WasiExit) {
             this.callbacks.onLog?.('stdout', `[WASI] Process exited with code ${err.code}`);
             this.callbacks.onStatus?.('stopped', `Game exited (code ${err.code}).`);
@@ -509,6 +550,7 @@ export class Doom2DFRuntime {
       }
     }
     this.cleanupAfterExit();
+    await this.flushPersistence();
     if (notify) {
       this.callbacks.onStatus?.('stopped');
     }
@@ -517,6 +559,7 @@ export class Doom2DFRuntime {
   private cleanupAfterExit(): void {
     this.running = false;
     this.cmdQueue.length = 0;
+    this.autoProxy.closeAllSessions();
     this.netRouter.setOnIncomingWake(null);
     this.netRouter.clearSockets();
     this.inputHost.detach();

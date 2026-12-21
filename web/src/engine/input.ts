@@ -10,6 +10,24 @@ export const WEB_EV_QUIT = 7;
 export const WEB_EV_JOY_BUTTON = 8;
 export const WEB_EV_JOY_AXIS = 9;
 export const WEB_EV_JOY_DEVICE = 10;
+export const WEB_EV_VKEY = 11;
+
+// Virtual key offsets matching VK_FIRSTKEY + offset in src/engine/e_input.pas
+export const VIRTUAL_KEY_MAP: Record<string, number> = {
+  VK_LEFT: 0,
+  VK_RIGHT: 1,
+  VK_UP: 2,
+  VK_DOWN: 3,
+  VK_FIRE: 4,
+  VK_OPEN: 5,
+  VK_JUMP: 6,
+  VK_CHAT: 7,
+  VK_ESCAPE: 8,
+  VK_CONSOLE: 25,
+  VK_STATUS: 26,
+  VK_PREV: 28,
+  VK_NEXT: 29,
+};
 
 // Exact USB HID / SDL2 numeric scancodes matching src/engine/e_input_web.inc
 const CODE_TO_SDL_SCANCODE: Record<string, number> = {
@@ -67,6 +85,7 @@ export class InputHost {
 
   private boundKeyDown: (e: KeyboardEvent) => void;
   private boundKeyUp: (e: KeyboardEvent) => void;
+  private boundPaste: (e: ClipboardEvent) => void;
   private boundBlur: () => void;
   private boundFocus: () => void;
   private boundGamepadConnected: () => void;
@@ -75,6 +94,10 @@ export class InputHost {
   private pixelScaleMode: 'auto' | '1x' | '2x' = 'auto';
   private canvasLogicalW = 960;
   private canvasLogicalH = 600;
+  private engineKnownW = 0;
+  private engineKnownH = 0;
+  private lastResizeChangeMs = 0;
+  private pendingResize = false;
 
   constructor(
     canvas: HTMLCanvasElement,
@@ -91,6 +114,7 @@ export class InputHost {
 
     this.boundKeyDown = (e) => this.handleKeyDown(e);
     this.boundKeyUp = (e) => this.handleKeyUp(e);
+    this.boundPaste = (e) => this.handlePaste(e);
     this.boundBlur = () => this.push(WEB_EV_BLUR, 0, 0, 0);
     this.boundFocus = () => this.push(WEB_EV_FOCUS, 0, 0, 0);
     this.boundGamepadConnected = () => this.pollGamepads();
@@ -110,6 +134,14 @@ export class InputHost {
     return { width: this.canvasLogicalW, height: this.canvasLogicalH };
   }
 
+  markEngineSize(width: number, height: number): void {
+    if (width >= 1 && height >= 1) {
+      this.engineKnownW = Math.floor(width);
+      this.engineKnownH = Math.floor(height);
+      this.pendingResize = false;
+    }
+  }
+
   requestEngineResize(): void {
     this.syncCanvasResolution(false);
     const { width, height } = this.getCanvasSize();
@@ -122,16 +154,30 @@ export class InputHost {
     const cssW = Math.max(320, Math.floor(rect.width || 960));
     const cssH = Math.max(200, Math.floor(rect.height || 600));
 
-    let divisor = 1;
+    let targetW: number;
+    let targetH: number;
     if (this.pixelScaleMode === '2x') {
-      divisor = 2;
+      targetW = Math.max(320, Math.floor(cssW / 2));
+      targetH = Math.max(200, Math.floor(cssH / 2));
     } else if (this.pixelScaleMode === 'auto') {
-      // Keep Doom2DF crisp & legible on HiDPI / 1440p+ monitors
-      divisor = cssW >= 1400 ? 2 : 1;
+      if (cssW >= 1400) {
+        // Keep Doom2DF crisp & legible on HiDPI / 1440p+ monitors
+        targetW = Math.max(320, Math.floor(cssW / 2));
+        targetH = Math.max(200, Math.floor(cssH / 2));
+      } else if (cssW < 640 || cssH < 480) {
+        // On mobile viewports, scale logical engine canvas proportionally to >=640x480
+        // so the 196px right HUD panel does not dominate narrow screens and menus fit.
+        const scaleUp = Math.max(640 / cssW, 480 / cssH);
+        targetW = Math.max(640, Math.round(cssW * scaleUp));
+        targetH = Math.max(480, Math.round(cssH * scaleUp));
+      } else {
+        targetW = cssW;
+        targetH = cssH;
+      }
+    } else {
+      targetW = cssW;
+      targetH = cssH;
     }
-
-    const targetW = Math.max(320, Math.floor(cssW / divisor));
-    const targetH = Math.max(200, Math.floor(cssH / divisor));
 
     if (targetW !== this.canvasLogicalW || targetH !== this.canvasLogicalH) {
       this.canvasLogicalW = targetW;
@@ -140,6 +186,9 @@ export class InputHost {
       this.canvas.height = targetH;
       if (emitEvent) {
         this.push(WEB_EV_RESIZE, targetW, targetH, 0);
+        this.engineKnownW = targetW;
+        this.engineKnownH = targetH;
+        this.pendingResize = false;
       }
     } else if (this.canvas.width !== targetW || this.canvas.height !== targetH) {
       this.canvas.width = targetW;
@@ -153,13 +202,18 @@ export class InputHost {
     this.syncCanvasResolution(false);
     window.addEventListener('keydown', this.boundKeyDown, { passive: false });
     window.addEventListener('keyup', this.boundKeyUp, { passive: false });
+    window.addEventListener('paste', this.boundPaste);
     window.addEventListener('blur', this.boundBlur);
     window.addEventListener('focus', this.boundFocus);
     window.addEventListener('gamepadconnected', this.boundGamepadConnected);
     window.addEventListener('gamepaddisconnected', this.boundGamepadDisconnected);
 
     if (typeof ResizeObserver !== 'undefined' && this.canvas.parentElement) {
-      this.resizeObserver = new ResizeObserver(() => this.syncCanvasResolution(true));
+      this.resizeObserver = new ResizeObserver(() => {
+        this.syncCanvasResolution(false);
+        this.lastResizeChangeMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+        this.pendingResize = true;
+      });
       this.resizeObserver.observe(this.canvas.parentElement);
     }
   }
@@ -169,6 +223,7 @@ export class InputHost {
     this.attached = false;
     window.removeEventListener('keydown', this.boundKeyDown);
     window.removeEventListener('keyup', this.boundKeyUp);
+    window.removeEventListener('paste', this.boundPaste);
     window.removeEventListener('blur', this.boundBlur);
     window.removeEventListener('focus', this.boundFocus);
     window.removeEventListener('gamepadconnected', this.boundGamepadConnected);
@@ -189,6 +244,12 @@ export class InputHost {
   }
 
   sendSyntheticKey(code: string, down: boolean): void {
+    const vkey = VIRTUAL_KEY_MAP[code];
+    if (vkey !== undefined) {
+      this.onUnlockAudio?.();
+      this.push(WEB_EV_VKEY, vkey, down ? 1 : 0, 0);
+      return;
+    }
     const sc = CODE_TO_SDL_SCANCODE[code];
     if (sc !== undefined) {
       this.onUnlockAudio?.();
@@ -206,14 +267,25 @@ export class InputHost {
   }
 
   private isTypingInUiInput(target: EventTarget | null): boolean {
-    if (!(target instanceof HTMLElement)) return false;
+    if (typeof HTMLElement === 'undefined' || !(target instanceof HTMLElement)) return false;
     const tag = target.tagName;
     return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target.isContentEditable;
+  }
+
+  private handlePaste(e: ClipboardEvent): void {
+    if (!this.captured || this.isTypingInUiInput(e.target)) return;
+    const text = e.clipboardData?.getData('text');
+    if (!text) return;
+    e.preventDefault();
+    this.sendTextString(text.replace(/[\r\n\t]+/g, ' '));
   }
 
   private handleKeyDown(e: KeyboardEvent): void {
     if (!this.captured || this.isTypingInUiInput(e.target)) return;
     this.onUnlockAudio?.();
+
+    // Let browser paste shortcut emit the native paste event for direct text fields/console/chat
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && e.code === 'KeyV') return;
 
     const sc = CODE_TO_SDL_SCANCODE[e.code];
     if (sc !== undefined) {
@@ -227,7 +299,8 @@ export class InputHost {
       this.push(WEB_EV_KEYDOWN, sc, e.repeat ? 1 : 0, 0);
     }
 
-    if (!e.ctrlKey && !e.metaKey && !e.altKey && e.key.length === 1) {
+    const isAltGr = typeof e.getModifierState === 'function' && e.getModifierState('AltGraph');
+    if (((!e.ctrlKey && !e.metaKey && !e.altKey) || isAltGr) && e.key.length === 1) {
       const cp = e.key.codePointAt(0);
       if (cp !== undefined && cp >= 32 && cp <= 0xffff) {
         this.push(WEB_EV_TEXT, cp, 0, 0);
@@ -292,6 +365,20 @@ export class InputHost {
     bPtr: number,
     cPtr: number
   ): number {
+    if (this.attached && this.engineKnownW > 0) {
+      this.syncCanvasResolution(false);
+      if (this.canvasLogicalW !== this.engineKnownW || this.canvasLogicalH !== this.engineKnownH) {
+        const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+        if (!this.pendingResize || now - this.lastResizeChangeMs >= 80) {
+          this.push(WEB_EV_RESIZE, this.canvasLogicalW, this.canvasLogicalH, 0);
+          this.engineKnownW = this.canvasLogicalW;
+          this.engineKnownH = this.canvasLogicalH;
+          this.pendingResize = false;
+        }
+      } else {
+        this.pendingResize = false;
+      }
+    }
     if (this.queue.length === 0) return 0;
     const ev = this.queue.shift()!;
     const dv = new DataView(memory.buffer);

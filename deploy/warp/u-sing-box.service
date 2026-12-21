@@ -1,0 +1,23 @@
+[Unit]
+Description=u-sing-box Cloudflare WARP Egress Proxy for d2df-bridge
+After=network-online.target nftables.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/u-sing-box run -c /etc/u-sing-box/config.json
+# Bypass WARP for outbound replies to inbound Reverse Tunnel UDP sessions (25700-25799).
+# Replace <PUBLIC_IPV4> with the VPS public IPv4 address.
+ExecStartPost=/bin/sh -c "ip -4 rule del pref 8000 2>/dev/null || true; ip -4 rule add pref 8000 from <PUBLIC_IPV4> ipproto udp sport 25700-25799 lookup main"
+ExecStopPost=/bin/sh -c "ip -4 rule del pref 8000 2>/dev/null || true"
+Restart=always
+RestartSec=2
+LimitNOFILE=65536
+CapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_BIND_SERVICE CAP_NET_RAW
+AmbientCapabilities=CAP_NET_ADMIN CAP_NET_BIND_SERVICE CAP_NET_RAW
+NoNewPrivileges=true
+ProtectHome=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

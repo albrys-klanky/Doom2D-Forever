@@ -1,0 +1,31 @@
+[Unit]
+Description=Doom 2D Forever Hybrid Crossplay Bridge (WARP-routed)
+After=network-online.target u-sing-box.service nftables.service
+Wants=network-online.target
+Requires=u-sing-box.service
+
+[Service]
+Type=simple
+User=d2df
+Group=d2df
+EnvironmentFile=/etc/d2df-bridge.env
+ExecStart=/usr/local/bin/d2df-bridge
+Restart=on-failure
+RestartSec=3
+LimitNOFILE=65536
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+RestrictSUIDSGID=true
+LockPersonality=true
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+ProtectKernelTunables=true
+ProtectControlGroups=true
+MemoryDenyWriteExecute=true
+
+[Install]
+WantedBy=multi-user.target

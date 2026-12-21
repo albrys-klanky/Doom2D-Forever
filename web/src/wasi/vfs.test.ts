@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
-import { normalizeVfsPath, shouldPersistPath, WasiExit, WasiVfs } from './vfs';
+import { isDownloadedResourcePath, normalizeVfsPath, shouldPersistPath, WasiExit, WasiVfs } from './vfs';
 
 describe('WASI VFS & Persistence Policy', () => {
   it('normalizes paths and prevents traversal above root', () => {
@@ -17,6 +17,15 @@ describe('WASI VFS & Persistence Policy', () => {
         expect(shouldPersistPath('/data/saves/save0.dat')).toBe(true);
     expect(shouldPersistPath('/screenshots/shot001.png')).toBe(true);
     expect(shouldPersistPath('/logs/doom2df.log')).toBe(true);
+    expect(shouldPersistPath('/maps/downloads/dm_arena.wad')).toBe(true);
+    expect(shouldPersistPath('/wads/downloads/extra_tex.pk3')).toBe(true);
+    expect(shouldPersistPath('/data/cache/maphash.db')).toBe(true);
+    expect(shouldPersistPath('/data/cache/reshash.db')).toBe(true);
+
+    expect(isDownloadedResourcePath('/maps/downloads/dm_arena.wad')).toBe(true);
+    expect(isDownloadedResourcePath('/wads/downloads/extra_tex.pk3')).toBe(true);
+    expect(isDownloadedResourcePath('/data/cache/maphash.db')).toBe(false);
+    expect(isDownloadedResourcePath('/dfconfig.cfg')).toBe(false);
 
     // Official read-only assets & system files must NOT persist to IndexedDB
     expect(shouldPersistPath('/data/game.pk3')).toBe(false);
@@ -44,6 +53,11 @@ describe('WASI VFS & Persistence Policy', () => {
 
     expect(vfs.deleteFile('/data/saves/save0.dat')).toBe(true);
     expect(vfs.readFile('/data/saves/Save0.DAT')).toBeNull();
+
+    // Server-downloaded resources & hash databases auto-persist via pre-created dirs
+    vfs.writeFile('/maps/downloads/test_srv.wad', new Uint8Array([7, 8, 9]), true);
+    vfs.writeFile('/data/cache/maphash.db', new Uint8Array([1, 2]), true);
+    expect(onPersistWrite).toHaveBeenCalledTimes(3);
   });
 
   it('executes WASI snapshot_preview1 file I/O, args, env, stdout, and proc_exit', () => {

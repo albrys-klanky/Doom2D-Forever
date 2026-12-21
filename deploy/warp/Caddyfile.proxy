@@ -1,0 +1,23 @@
+# Standalone HTTPS/WSS reverse-proxy template for a WARP-routed d2df-bridge VPS.
+# Replace <PROXY_DOMAIN> (e.g. 203-0-113-10.sslip.io or proxy.example.com)
+# and <PAGES_URL> (e.g. https://albrys-klanky.github.io/Web-Doom2D-Forever/).
+<PROXY_DOMAIN> {
+	encode zstd gzip
+	header {
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		Permissions-Policy "camera=(), microphone=(), geolocation=()"
+	}
+	handle /health {
+		respond "ok" 200
+	}
+	handle_path /signal* {
+		reverse_proxy 127.0.0.1:8787
+	}
+	handle_path /bridge* {
+		reverse_proxy 127.0.0.1:8788
+	}
+	handle {
+		redir <PAGES_URL> 302
+	}
+}

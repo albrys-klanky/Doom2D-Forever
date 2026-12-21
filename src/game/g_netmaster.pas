@@ -36,7 +36,11 @@ const
   NMASTER_TIMEOUT_CONNECT = 3; // 3 seconds
   NMASTER_TIMEOUT_RECONNECT = 5*60; // 5 minutes
   // Timeout for client waiting for masters' answers in server browser.
+  {$IFDEF USE_WEB}
+  MASTER_TIMEOUT_CLIENT_MS = 4500; // 4.5 seconds (allows WSS bridge handshake)
+  {$ELSE}
   MASTER_TIMEOUT_CLIENT_MS = 2250; // 2.25 seconds
+  {$ENDIF}
 
 type
   TNetServer = record

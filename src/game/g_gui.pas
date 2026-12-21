@@ -646,6 +646,8 @@ procedure g_GUI_HideWindow(PlaySound: Boolean = True);
 begin
   if g_ActiveWindow <> nil then
   begin
+    g_GUIGrabInput := False;
+    g_Touch_ShowKeyboard(False);
     if g_ActiveWindow.OnClose <> nil then
       g_ActiveWindow.OnClose();
     g_ActiveWindow := g_ActiveWindow.FPrevWindow;
@@ -2378,8 +2380,11 @@ begin
         case wParam of
           IK_BACKSPACE:
           begin
-            Delete(FText, FCaretPos, 1);
-            if FCaretPos > 0 then Dec(FCaretPos);
+            if FCaretPos > 0 then
+            begin
+              Delete(FText, FCaretPos, 1);
+              Dec(FCaretPos);
+            end;
           end;
           IK_DELETE: Delete(FText, FCaretPos + 1, 1);
           IK_ESCAPE:
@@ -3476,7 +3481,11 @@ begin
       else s := ConcatPaths([FSubPath, FItems[FIndex]]);
 
     if e_FindResource(FBaseList, s) then
-      Result := ExpandFileName(s)
+    begin
+      Result := ExpandFileName(s);
+      while (Length(Result) >= 2) and (Result[1] = '/') and (Result[2] = '/') do
+        Delete(Result, 1, 1);
+    end;
   end;
   e_LogWritefln('TGUIFileListBox.SelectedItem -> "%s"', [Result]);
 end;

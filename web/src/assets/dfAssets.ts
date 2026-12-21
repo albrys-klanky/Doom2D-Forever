@@ -1,12 +1,20 @@
 import {
+  clearCachedAssets,
+  clearUserFiles,
   deleteUserFile,
   getAllUserFiles,
   getCachedAsset,
+  getUserFile,
   putCachedAsset,
   putUserFile,
   type UserFileRecord,
 } from '../wasi/idb';
-import { normalizeVfsPath, shouldPersistPath, type WasiVfs } from '../wasi/vfs';
+import {
+  isDownloadedResourcePath,
+  normalizeVfsPath,
+  shouldPersistPath,
+  type WasiVfs,
+} from '../wasi/vfs';
 
 export interface AssetManifestEntry {
   vfsPath: string;
@@ -193,10 +201,101 @@ export async function removePersistedFile(path: string, vfs?: WasiVfs | null): P
   vfs?.deleteFile(norm);
 }
 
+export function isSaveArchiveFile(rec: UserFileRecord): boolean {
+  const p = normalizeVfsPath(rec.path).toLowerCase();
+  if (rec.isCustomWad || isDownloadedResourcePath(p) || p.startsWith('/data/cache/')) {
+    return false;
+  }
+  return true;
+}
+
+export function extractConfigLanguage(bytes: Uint8Array): 'Russian' | 'English' | null {
+  try {
+    const text = new TextDecoder('windows-1251').decode(bytes);
+    const m = text.match(/^\s*g_language\s+(russian|english)\b/im);
+    if (!m) return null;
+    return m[1].toLowerCase() === 'russian' ? 'Russian' : 'English';
+  } catch {
+    return null;
+  }
+}
+
+export async function updatePersistedConfigLanguage(
+  lang: 'Russian' | 'English',
+  vfs?: WasiVfs | null
+): Promise<boolean> {
+  const cfgPath = '/dfconfig.cfg';
+  const rec = await getUserFile(cfgPath);
+  if (!rec) {
+    const vfsBytes = vfs?.readFile(cfgPath);
+    if (!vfsBytes) return false;
+    const updated = patchLanguageInConfigBytes(vfsBytes, lang);
+    await putUserFile({
+      path: cfgPath,
+      bytes: updated,
+      isCustomWad: false,
+      updatedAt: Date.now(),
+    });
+    vfs?.writeFile(cfgPath, updated, false);
+    return true;
+  }
+  const updated = patchLanguageInConfigBytes(rec.bytes, lang);
+  await putUserFile({
+    path: cfgPath,
+    bytes: updated,
+    isCustomWad: false,
+    updatedAt: Date.now(),
+  });
+  vfs?.writeFile(cfgPath, updated, false);
+  return true;
+}
+
+function patchLanguageInConfigBytes(bytes: Uint8Array, lang: 'Russian' | 'English'): Uint8Array {
+  let text = '';
+  for (let i = 0; i < bytes.length; i++) {
+    text += String.fromCharCode(bytes[i]);
+  }
+  const lineEnding = text.includes('\r\n') ? '\r\n' : '\n';
+  const hasLang = /^\s*g_language\s+\S+/im.test(text);
+  const nextText = hasLang
+    ? text.replace(/^(\s*g_language\s+)\S+/im, `$1${lang}`)
+    : `${text.replace(/[\r\n]+$/, '')}${text.length > 0 ? lineEnding : ''}g_language ${lang}${lineEnding}`;
+  const out = new Uint8Array(nextText.length);
+  for (let i = 0; i < nextText.length; i++) {
+    out[i] = nextText.charCodeAt(i) & 0xff;
+  }
+  return out;
+}
+
+export async function clearAllSavedData(opts: { includeAssetsCache?: boolean; vfs?: WasiVfs | null } = {}): Promise<void> {
+  const existing = await getAllUserFiles();
+  for (const rec of existing) {
+    opts.vfs?.deleteFile(rec.path);
+  }
+  if (opts.vfs) {
+    for (const f of opts.vfs.listFiles('/')) {
+      if (shouldPersistPath(f.path)) {
+        opts.vfs.deleteFile(f.path);
+      }
+    }
+  }
+  await clearUserFiles();
+  if (opts.includeAssetsCache) {
+    await clearCachedAssets();
+  }
+  if (typeof localStorage !== 'undefined') {
+    for (const k of Object.keys(localStorage)) {
+      if (k.startsWith('d2df_')) {
+        localStorage.removeItem(k);
+      }
+    }
+  }
+}
+
 export async function exportSavesJson(): Promise<SaveExportBundle> {
   const all = await getAllUserFiles();
   const files = all
-    .filter((f) => !f.isCustomWad)
+    .filter((f) => isSaveArchiveFile(f))
     .map((f) => ({
       path: f.path,
       base64: bytesToBase64(f.bytes),
