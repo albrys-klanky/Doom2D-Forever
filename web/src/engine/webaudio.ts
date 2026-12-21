@@ -80,6 +80,15 @@ function isTrackerModule(data: Uint8Array): boolean {
   return false;
 }
 
+/**
+ * Doom2DF Pascal sound backends pass pan in [-1..1] where 0.0 is center,
+ * -1.0 is hard-left, and +1.0 is hard-right (matching AL_POSITION.x / g_sound.pas).
+ */
+export function doomPanToWebAudio(pan: number): number {
+  if (!Number.isFinite(pan)) return 0;
+  return Math.max(-1, Math.min(1, pan));
+}
+
 export class WebAudioHost {
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
@@ -186,8 +195,7 @@ export class WebAudioHost {
     let panNode: StereoPannerNode | null = null;
     if (typeof this.ctx.createStereoPanner === 'function') {
       panNode = this.ctx.createStereoPanner();
-      // Doom2DF pan: 0..2 where 1 is center; map to Web Audio -1..1
-      const waPan = Math.max(-1, Math.min(1, ch.pan - 1.0));
+      const waPan = doomPanToWebAudio(ch.pan);
       panNode.pan.setValueAtTime(waPan, this.ctx.currentTime);
       gain.connect(panNode);
       lastNode = panNode;
@@ -455,13 +463,13 @@ export class WebAudioHost {
         if (!ch) return;
         ch.pan = pan;
         if (ch.panNode && this.ctx) {
-          ch.panNode.pan.setValueAtTime(Math.max(-1, Math.min(1, pan - 1.0)), this.ctx.currentTime);
+          ch.panNode.pan.setValueAtTime(doomPanToWebAudio(pan), this.ctx.currentTime);
         }
       },
 
       snd_get_pan: (handle: number): number => {
         const ch = this.channels.get(handle);
-        return ch ? ch.pan : 1.0;
+        return ch ? ch.pan : 0.0;
       },
 
       snd_get_pos: (handle: number): number => {
