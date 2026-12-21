@@ -1106,7 +1106,7 @@ async function main() {
       fs.mkdtempSync(path.join(os.tmpdir(), 'd2df-ux-persist-'))
     );
     try {
-      await b5.launch(baseUrl, AUDIO_PAN_SPY_SCRIPT);
+      await b5.launch(baseUrl);
       await b5.waitForPlayReady();
 
       // U6.1: Verify branding, repo link & scale switch tooltips
@@ -1430,12 +1430,14 @@ async function main() {
 
       // Verify centered menu/music WebAudio stereo pan (pan === 0, never stuck at -1!)
       const menuPanStats = await b6.eval(`window.__audioPanSpy`);
-      if (menuPanStats && menuPanStats.pans.length > 0) {
-        assert.ok(
-          menuPanStats.pans.some((v) => Math.abs(v) < 0.01),
-          `[U9] WebAudio menu/music pan was never centered (0.0); got: ${JSON.stringify(menuPanStats.pans.slice(0, 12))}`
-        );
-      }
+      assert.ok(
+        menuPanStats && Array.isArray(menuPanStats.pans) && menuPanStats.pans.length > 0,
+        `[U9] Expected WebAudio pan spy to record at least one pan write; got: ${JSON.stringify(menuPanStats)}`
+      );
+      assert.ok(
+        menuPanStats.pans.some((v) => Math.abs(v) < 0.01),
+        `[U9] WebAudio menu/music pan was never centered (0.0); got: ${JSON.stringify(menuPanStats.pans.slice(0, 12))}`
+      );
 
       const mobFrame1 = await b6.captureCanvasStats();
       assert.ok(mobFrame1.nonBlackFrac > 0.15, `[U9] Mobile 1P canvas too dark (${mobFrame1.nonBlackFrac})`);

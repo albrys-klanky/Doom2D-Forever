@@ -2255,7 +2255,6 @@ begin
       Name := 'ed'+s+'Name';
       MaxLength := 12;
       Width := 12;
-      OnChange := @ProcApplyOptionsCB;
     end;
     with AddSwitch(_lc[I_MENU_PLAYER_TEAM]) do
     begin

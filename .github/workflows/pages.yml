@@ -61,8 +61,10 @@ jobs:
           CHROME_PATH="$(command -v google-chrome || command -v google-chrome-stable || command -v chromium || command -v chromium-browser || true)"
           if [[ -z "${CHROME_PATH}" ]]; then
             sudo apt-get update -qq
-            sudo apt-get install -y -qq --no-install-recommends chromium-browser || sudo apt-get install -y -qq --no-install-recommends chromium
-            CHROME_PATH="$(command -v chromium-browser || command -v chromium || true)"
+            if ! sudo apt-get install -y -qq --no-install-recommends chromium; then
+              npx --yes playwright install chromium
+            fi
+            CHROME_PATH="$(command -v chromium || find "${HOME}/.cache/ms-playwright" -maxdepth 4 -type f \( -name chrome -o -name headless_shell \) 2>/dev/null | head -n 1 || true)"
           fi
           if [[ -z "${CHROME_PATH}" ]]; then
             echo "Error: no Chrome or Chromium binary available" >&2
@@ -111,5 +113,6 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add -A
           git commit -m "chore(pages): deploy Web-Doom2D-Forever (${SHA})"
-          git remote add origin "https://x-access-token:${GITHUB_TOKEN}@github.com/${REPO}.git"
-          git push --force origin gh-pages:gh-pages
+          AUTH_HEADER="$(printf 'x-access-token:%s' "${GITHUB_TOKEN}" | base64 | tr -d '\n')"
+          git remote add origin "https://github.com/${REPO}.git"
+          git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic ${AUTH_HEADER}" push --force origin gh-pages:gh-pages
