@@ -330,6 +330,9 @@ class Doom2DFApp {
       onUserDataChanged: () => {
         void this.refreshUserFiles();
       },
+      onContextRestored: () => {
+        void this.launchGame();
+      },
       onGamepadChange: (count) => {
         if (count !== this.gamepadCount) {
           this.gamepadCount = count;
@@ -1079,7 +1082,7 @@ class Doom2DFApp {
       },
       getLogs: () => this.logs.map((l) => l.line),
       getCanvasSize: () => ({ width: this.canvas.width, height: this.canvas.height }),
-      captureCanvasPng: () => this.canvas.toDataURL("image/png"),
+      captureCanvasPng: () => this.runtime.captureCanvasPng(),
       stop: async () => {
         await this.runtime.stop();
       },
