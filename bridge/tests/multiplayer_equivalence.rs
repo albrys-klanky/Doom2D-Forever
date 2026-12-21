@@ -2,9 +2,9 @@
 //!  - B1: Token authentication & SSRF blocking (private IP denied by default)
 //!  - B2: Client Proxy (`open_proxy`) ENet 1.3.x bidirectional relay + DNS/SSDP drop
 //!  - B3: Reverse Tunnel (`open_tunnel`) spoofed-ACK NAT protection, multi-client multiplexing,
-//!        `public_host` advertisement, and `"DF..."` server-browser ping query/reply forwarding
+//!    `public_host` advertisement, and `"DF..."` server-browser ping query/reply forwarding
 //!  - B4: Explicit `--local-target` loopback alias for co-located hybrid game servers (ENet + DF ping)
-//!        while preserving SSRF blocking on direct loopback/unmapped targets and fail-closed startup
+//!    while preserving SSRF blocking on direct loopback/unmapped targets and fail-closed startup
 
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{json, Value};
