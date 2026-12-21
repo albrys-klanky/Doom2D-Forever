@@ -19,8 +19,12 @@
     "@types/node": "^26.6.12",
     "tailwindcss": "^4.1.4",
     "typescript": "^5.8.3",
-    "vite": "^6.3.5",
+    "vite": "^6.4.6",
     "vite-plugin-pwa": "^2.0.0",
-    "vitest": "^3.2.7"
+    "vitest": "^5.1.2"
+  },
+  "overrides": {
+    "glob": "^15.0.9",
+    "minimatch": "^11.0.19"
   }
 }

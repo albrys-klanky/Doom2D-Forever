@@ -1,5 +1,5 @@
 [Unit]
-Description=Doom 2D Forever Web Bridge Proxy (WebSocket/WebTransport <-> ENet UDP)
+Description=Web-Doom2D-Forever Bridge Proxy (WebSocket/WebTransport <-> ENet UDP)
 After=network-online.target
 Wants=network-online.target
 

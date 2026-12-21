@@ -1,4 +1,4 @@
-name: Doom 2D Forever Web Release
+name: Web-Doom2D-Forever Release
 
 on:
   push:
@@ -46,13 +46,19 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Resolve release version
         id: meta
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
         run: |
           if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
             VER="${GITHUB_REF_NAME}"
             IS_TAG="true"
           else
-            VER="${{ inputs.version || 'dry-run' }}"
+            VER="${INPUT_VERSION:-dry-run}"
             IS_TAG="false"
+          fi
+          if [[ ! "${VER}" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ || "${VER}" == *".."* ]]; then
+            echo "Error: invalid version string '${VER}'" >&2
+            exit 1
           fi
           echo "version=${VER}" >> "$GITHUB_OUTPUT"
           echo "is_tag=${IS_TAG}" >> "$GITHUB_OUTPUT"
@@ -150,24 +156,26 @@ jobs:
         env:
           WEB_DIST: web/dist
           BRIDGE_BIN: bridge/target/release/d2df-bridge
-        run: bash scripts/package-release.sh "${{ steps.meta.outputs.version }}" "linux-x86_64" "dist-release"
+          RELEASE_VERSION: ${{ steps.meta.outputs.version }}
+        run: bash scripts/package-release.sh "${RELEASE_VERSION}" "linux-x86_64" "dist-release"
       - name: Attest build provenance
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
-          subject-path: dist-release/doom2d-forever-web-${{ steps.meta.outputs.version }}-linux-x86_64.tar.gz
+          subject-path: dist-release/web-doom2d-forever-${{ steps.meta.outputs.version }}-linux-x86_64.tar.gz
       - name: Upload release archive artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: doom2d-forever-web-release-linux-x86_64
+          name: web-doom2d-forever-release-linux-x86_64
           path: dist-release/*
       - name: Publish GitHub Release
         if: steps.meta.outputs.is_tag == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ steps.meta.outputs.version }}
+          REPO: ${{ github.repository }}
         run: |
           cat <<NOTES > dist-release/RELEASE_NOTES.md
-          ## Doom 2D Forever Web ${VERSION}
+          ## Web-Doom2D-Forever ${VERSION}
 
           Self-hosted deployment package containing:
           - \`web/\` — production static PWA bundle (HTML/JS/CSS, Service Worker, \`Doom2DF.wasm\`, DF-Assets);
@@ -178,15 +186,15 @@ jobs:
           ### Integrity & Provenance Verification
           \`\`\`bash
           sha256sum -c SHA256SUMS
-          gh attestation verify doom2d-forever-web-${VERSION}-linux-x86_64.tar.gz -R albrys-klanky/Doom2D-Forever
+          gh attestation verify web-doom2d-forever-${VERSION}-linux-x86_64.tar.gz -R "${REPO}"
           \`\`\`
 
           See \`README-DEPLOY.md\` inside the archive for full deployment instructions.
           NOTES
           gh release create "${VERSION}" \
-            --title "Doom 2D Forever Web ${VERSION}" \
+            --title "Web-Doom2D-Forever ${VERSION}" \
             --notes-file dist-release/RELEASE_NOTES.md \
             --draft \
-            "dist-release/doom2d-forever-web-${VERSION}-linux-x86_64.tar.gz" \
+            "dist-release/web-doom2d-forever-${VERSION}-linux-x86_64.tar.gz" \
             "dist-release/SHA256SUMS"
           gh release edit "${VERSION}" --draft=false
