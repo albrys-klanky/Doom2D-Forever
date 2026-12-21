@@ -3,6 +3,8 @@
 //!  - B2: Client Proxy (`open_proxy`) ENet 1.3.x bidirectional relay + DNS/SSDP drop
 //!  - B3: Reverse Tunnel (`open_tunnel`) spoofed-ACK NAT protection, multi-client multiplexing,
 //!        `public_host` advertisement, and `"DF..."` server-browser ping query/reply forwarding
+//!  - B4: Explicit `--local-target` loopback alias for co-located hybrid game servers (ENet + DF ping)
+//!        while preserving SSRF blocking on direct loopback/unmapped targets and fail-closed startup
 
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{json, Value};
@@ -466,3 +468,216 @@ async fn b3_reverse_tunnel_spoof_defense_multiclient_and_ping() {
         .unwrap();
     assert_eq!(&b1[..nr], ping_reply.as_slice());
 }
+
+#[tokio::test]
+async fn b4_local_target_loopback_alias_preserves_ssrf() {
+    let fake_game_server = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let game_port = fake_game_server.local_addr().unwrap().port();
+    let fake_ping_server = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let ping_port = fake_ping_server.local_addr().unwrap().port();
+
+    let local_targets_arg = format!(
+        "198.51.100.42:25666=127.0.0.1:{},198.51.100.42:57133=127.0.0.1:{}",
+        game_port, ping_port
+    );
+    // Bridge WITHOUT --allow-private: only the two explicit aliases may reach 127.0.0.1
+    let bridge = spawn_bridge(&["--local-target", &local_targets_arg]).await;
+
+    let (mut ws, _) = tokio_tungstenite::connect_async(&bridge.ws_url)
+        .await
+        .expect("ws connect");
+
+    // 1. Direct loopback target MUST still be SSRF-blocked
+    ws.send(Message::Text(
+        json!({
+            "type": "open_proxy",
+            "target_host": "127.0.0.1",
+            "target_port": game_port
+        })
+        .to_string()
+        .into(),
+    ))
+    .await
+    .unwrap();
+    let blocked_lo: Value = serde_json::from_str(
+        timeout(Duration::from_secs(2), ws.next())
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap()
+            .to_text()
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(blocked_lo["type"], "error");
+    assert_eq!(blocked_lo["code"], "target_blocked");
+
+    // 2. Unmapped port on the same public IP MUST still be blocked
+    ws.send(Message::Text(
+        json!({
+            "type": "open_proxy",
+            "target_host": "198.51.100.42",
+            "target_port": 25667
+        })
+        .to_string()
+        .into(),
+    ))
+    .await
+    .unwrap();
+    let blocked_port: Value = serde_json::from_str(
+        timeout(Duration::from_secs(2), ws.next())
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap()
+            .to_text()
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(blocked_port["type"], "error");
+    assert_eq!(blocked_port["code"], "target_blocked");
+
+    // 3. Aliased ENet game port opens without leaking 127.0.0.1, enforces ENet filter, and relays bidirectionally
+    ws.send(Message::Text(
+        json!({
+            "type": "open_proxy",
+            "target_host": "198.51.100.42",
+            "target_port": 25666
+        })
+        .to_string()
+        .into(),
+    ))
+    .await
+    .unwrap();
+    let opened_game: Value = serde_json::from_str(
+        timeout(Duration::from_secs(2), ws.next())
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap()
+            .to_text()
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(opened_game["type"], "proxy_opened");
+    assert_eq!(opened_game["target_port"], 25666);
+    assert_eq!(opened_game["resolved_target"], "198.51.100.42:25666");
+    let vip: Ipv4Addr = opened_game["virtual_ip"].as_str().unwrap().parse().unwrap();
+
+    // SSDP must still be dropped
+    let ssdp = b"M-SEARCH * HTTP/1.1\r\nHOST: 239.255.255.250:1900\r\n";
+    ws.send(Message::Binary(
+        encode_udp_frame(vip, 49152, 25666, ssdp).into(),
+    ))
+    .await
+    .unwrap();
+    let mut buf = [0u8; 2048];
+    assert!(
+        timeout(Duration::from_millis(150), fake_game_server.recv_from(&mut buf))
+            .await
+            .is_err(),
+        "SSDP packet must be dropped on aliased game port"
+    );
+
+    // ENet CONNECT -> VERIFY_CONNECT round-trip preserves logical port 25666
+    let connect_pkt = make_enet_connect(0x77);
+    ws.send(Message::Binary(
+        encode_udp_frame(vip, 49152, 25666, &connect_pkt).into(),
+    ))
+    .await
+    .unwrap();
+    let (n, bridge_udp_src) =
+        timeout(Duration::from_secs(2), fake_game_server.recv_from(&mut buf))
+            .await
+            .expect("aliased game server recv CONNECT")
+            .unwrap();
+    assert_eq!(&buf[..n], connect_pkt.as_slice());
+
+    let verify_pkt = make_enet_verify_connect(0x88);
+    fake_game_server
+        .send_to(&verify_pkt, bridge_udp_src)
+        .await
+        .unwrap();
+    let ws_rx = timeout(Duration::from_secs(2), ws.next())
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    let (rx_ip, rx_src_port, rx_dst_port, rx_payload) = decode_udp_frame(&ws_rx.into_data());
+    assert_eq!(rx_ip, vip);
+    assert_eq!(rx_src_port, 25666);
+    assert_eq!(rx_dst_port, 49152);
+    assert_eq!(rx_payload, verify_pkt);
+
+    // 4. Aliased DF server-browser ping port (57133) relays "DF..." ping/pong with logical port 57133
+    ws.send(Message::Text(
+        json!({
+            "type": "open_proxy",
+            "target_host": "198.51.100.42",
+            "target_port": 57133
+        })
+        .to_string()
+        .into(),
+    ))
+    .await
+    .unwrap();
+    let opened_ping: Value = serde_json::from_str(
+        timeout(Duration::from_secs(2), ws.next())
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap()
+            .to_text()
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(opened_ping["type"], "proxy_opened");
+    assert_eq!(opened_ping["target_port"], 57133);
+    assert_eq!(opened_ping["resolved_target"], "198.51.100.42:57133");
+
+    let ping_req = b"DF\x00\x01PING_HYBRID";
+    ws.send(Message::Binary(
+        encode_udp_frame(vip, 49153, 57133, ping_req).into(),
+    ))
+    .await
+    .unwrap();
+    let (pn, ping_src) = timeout(Duration::from_secs(2), fake_ping_server.recv_from(&mut buf))
+        .await
+        .expect("aliased ping server recv DF ping")
+        .unwrap();
+    assert_eq!(&buf[..pn], ping_req.as_slice());
+
+    let ping_reply = b"DF\x00\x02HYBRID_SERVER_OK";
+    fake_ping_server.send_to(ping_reply, ping_src).await.unwrap();
+    let ws_ping_rx = timeout(Duration::from_secs(2), ws.next())
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    let (p_ip, p_src_port, p_dst_port, p_payload) = decode_udp_frame(&ws_ping_rx.into_data());
+    assert_eq!(p_ip, vip);
+    assert_eq!(p_src_port, 57133);
+    assert_eq!(p_dst_port, 49153);
+    assert_eq!(p_payload, ping_reply);
+}
+
+#[test]
+fn b5_invalid_local_target_fails_closed() {
+    let bin = env!("CARGO_BIN_EXE_d2df-bridge");
+    let status = Command::new(bin)
+        .args([
+            "--ws-listen",
+            "127.0.0.1:0",
+            "--local-target",
+            "198.51.100.42:25666=169.254.169.254:25666",
+        ])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .expect("run d2df-bridge with invalid local-target");
+    assert!(
+        !status.success(),
+        "d2df-bridge must exit non-zero when --local-target points to a non-loopback address"
+    );
+}
+

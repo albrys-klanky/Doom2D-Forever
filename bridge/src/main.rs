@@ -114,6 +114,21 @@ async fn main() {
         info!("bridge token authentication is ENABLED");
     }
 
+    match crate::ssrf::parse_local_targets(&cfg) {
+        Ok(targets) => {
+            if !targets.is_empty() {
+                info!(
+                    count = targets.len(),
+                    "configured explicit loopback aliases for co-located game servers"
+                );
+            }
+        }
+        Err(e) => {
+            error!(error = %e, "invalid --local-target configuration");
+            std::process::exit(1);
+        }
+    }
+
     let state = Arc::new(BridgeState::new(cfg));
     let session_sem = Arc::new(Semaphore::new(max_sessions));
 
