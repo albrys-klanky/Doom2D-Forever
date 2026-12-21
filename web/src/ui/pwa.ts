@@ -1,6 +1,12 @@
-// PWA service worker registration, in-app install prompt (Chromium + iOS Safari guide),
-// and offline connectivity indicator.
+// PWA service worker registration, automatic full-site cache refresh on new deploys,
+// in-app install prompt (Chromium + iOS Safari guide), and offline connectivity indicator.
 import { registerSW } from 'virtual:pwa-register';
+import { clearCachedAssets } from '../wasi/idb';
+import {
+  checkAndRefreshForSiteUpdate,
+  purgeAllSiteCaches,
+  syncLocalBuildVersion,
+} from './siteUpdater';
 
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
@@ -20,11 +26,14 @@ export class PwaController {
   private deferredPrompt: BeforeInstallPromptEvent | null = null;
   private isInstalled = false;
   private isIOS = false;
+  private updateCheckInFlight = false;
+  private refreshingFromSw = false;
 
   constructor(refs: PwaUiRefs) {
     this.refs = refs;
     this.detectEnvironment();
     this.bindEvents();
+    void this.initUpdates();
     this.registerServiceWorker();
     this.syncInstallButton();
     this.syncOnlineBanner();
@@ -37,15 +46,46 @@ export class PwaController {
     const iosStandalone =
       (window.navigator as unknown as { standalone?: boolean }).standalone === true;
     this.isInstalled = standaloneMedia || iosStandalone;
-
     const ua = window.navigator.userAgent.toLowerCase();
     const isIpadOs =
       window.navigator.platform === 'MacIntel' && window.navigator.maxTouchPoints > 1;
     this.isIOS = /iphone|ipad|ipod/.test(ua) || isIpadOs;
   }
 
+  private async initUpdates(): Promise<void> {
+    await syncLocalBuildVersion({ clearAssetsCache: clearCachedAssets });
+    await this.checkForSiteUpdate();
+  }
+
+  private async checkForSiteUpdate(): Promise<void> {
+    if (this.updateCheckInFlight) return;
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+    this.updateCheckInFlight = true;
+    try {
+      await checkAndRefreshForSiteUpdate({
+        clearAssetsCache: clearCachedAssets,
+        onBeforeReload: () => {
+          this.refs.onNotify('New version deployed — reloading fresh site...');
+        },
+      });
+    } finally {
+      this.updateCheckInFlight = false;
+    }
+  }
+
+  private async forceReloadFromSw(): Promise<void> {
+    if (this.refreshingFromSw) return;
+    this.refreshingFromSw = true;
+    this.refs.onNotify('New version ready — reloading fresh site...');
+    await purgeAllSiteCaches({ clearAssetsCache: clearCachedAssets });
+    if (typeof window !== 'undefined') {
+      window.location.reload();
+    }
+  }
+
   private registerServiceWorker(): void {
     if (!('serviceWorker' in navigator)) return;
+    const hadController = Boolean(navigator.serviceWorker.controller);
     try {
       registerSW({
         immediate: true,
@@ -53,9 +93,16 @@ export class PwaController {
           this.refs.onNotify('App is ready for offline use');
         },
         onNeedRefresh: () => {
-          this.refs.onNotify('Update available — reload the page');
+          if (hadController) {
+            void this.forceReloadFromSw();
+          }
         },
       });
+      if (hadController) {
+        navigator.serviceWorker.addEventListener('controllerchange', () => {
+          void this.checkForSiteUpdate();
+        });
+      }
     } catch {
       // Ignore registration failures in unsupported sandboxed contexts
     }
@@ -78,10 +125,17 @@ export class PwaController {
     window.addEventListener('online', () => {
       this.syncOnlineBanner();
       this.refs.onNotify('Connection restored');
+      void this.checkForSiteUpdate();
     });
 
     window.addEventListener('offline', () => {
       this.syncOnlineBanner();
+    });
+
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') {
+        void this.checkForSiteUpdate();
+      }
     });
 
     this.refs.installBtn.addEventListener('click', () => {
@@ -127,7 +181,6 @@ export class PwaController {
       this.refs.installBtn.classList.add('hidden');
       return;
     }
-
     if (this.deferredPrompt || this.isIOS) {
       this.refs.installBtn.classList.remove('hidden');
     } else {

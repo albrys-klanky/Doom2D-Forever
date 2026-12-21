@@ -65,7 +65,7 @@ function base64ToBytes(b64: string): Uint8Array {
 }
 
 export async function fetchManifest(): Promise<AssetManifest> {
-  const res = await fetch('./assets/manifest.json', { cache: 'no-cache' });
+  const res = await fetch('./assets/manifest.json', { cache: 'no-store' });
   if (!res.ok) {
     throw new Error(`Failed to load assets/manifest.json (HTTP ${res.status})`);
   }

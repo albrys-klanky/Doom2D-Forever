@@ -12,6 +12,7 @@ import { AutoProxyPool } from '../net/autoProxy';
 import { DEFAULT_GAME_PORT, ipv4ToBe, NetRouter, VIRTUAL_HOST_IP } from '../net/router';
 import { P2PNetworkManager, type P2PSnapshot } from '../net/webrtc';
 import { deleteUserFile, putUserFile } from '../wasi/idb';
+import { buildVersionedAssetUrl } from '../ui/siteUpdater';
 import { WasiExit, WasiVfs } from '../wasi/vfs';
 import { AsyncifyRunner, type AsyncifyExports } from './asyncify';
 import { InputHost } from './input';
@@ -367,7 +368,7 @@ export class Doom2DFRuntime {
 
       this.callbacks.onStatus?.('loading-wasm', 'Loading and compiling Doom2DF.wasm...');
       if (!this.compiledModule) {
-        const resp = await fetch('./doom2df.wasm');
+        const resp = await fetch(buildVersionedAssetUrl('./doom2df.wasm'), { cache: 'no-cache' });
         if (!resp.ok) {
           throw new Error(`Failed to fetch doom2df.wasm (HTTP ${resp.status})`);
         }

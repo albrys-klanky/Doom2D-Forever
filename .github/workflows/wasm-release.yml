@@ -146,6 +146,7 @@ jobs:
         env:
           NODE_ENV: production
           VITE_ENABLE_TEST_HOOK: "0"
+          VITE_BUILD_ID: "${{ steps.meta.outputs.version }}-${{ github.sha }}"
         run: |
           npm --prefix web run build
           if grep -rq "__d2dfTest" web/dist/assets/; then

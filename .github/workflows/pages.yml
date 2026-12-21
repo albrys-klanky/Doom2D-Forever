@@ -50,6 +50,7 @@ jobs:
         env:
           NODE_ENV: production
           VITE_ENABLE_TEST_HOOK: "0"
+          VITE_BUILD_ID: "${{ github.sha }}-${{ github.run_id }}"
           VITE_DEFAULT_SIGNALING_URL: ${{ vars.D2DF_DEFAULT_SIGNALING_URL || 'wss://87-120-193-90.sslip.io/signal' }}
           VITE_DEFAULT_BRIDGE_URL: ${{ vars.D2DF_DEFAULT_BRIDGE_URL || 'wss://87-120-193-90.sslip.io/bridge' }}
         run: |
@@ -77,6 +78,9 @@ jobs:
 
       - name: Run Real Browser-Interaction UX E2E Suite (Viewport, SP 1P/2P/Campaign, Server Browser)
         run: node tests/equivalence/multiplayer/run-browser-ux-e2e.mjs
+
+      - name: Run Auto Full-Site Cache Refresh E2E Test
+        run: node tests/equivalence/multiplayer/run-browser-cache-refresh-e2e.mjs
 
       - name: Upload GitHub Pages site artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

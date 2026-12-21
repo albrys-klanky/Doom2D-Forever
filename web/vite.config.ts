@@ -1,14 +1,42 @@
-import { defineConfig } from 'vite';
+import { defineConfig, type Plugin } from 'vite';
 import tailwindcss from '@tailwindcss/vite';
 import { VitePWA } from 'vite-plugin-pwa';
+
+const rawBuildId =
+  process.env.VITE_BUILD_ID ||
+  process.env.GITHUB_SHA ||
+  new Date().toISOString();
+const BUILD_ID = rawBuildId.replace(/[^A-Za-z0-9._-]/g, '-');
+
+function emitVersionJsonPlugin(buildId: string): Plugin {
+  return {
+    name: 'd2df-emit-version-json',
+    generateBundle() {
+      this.emitFile({
+        type: 'asset',
+        fileName: 'version.json',
+        source: JSON.stringify(
+          {
+            buildId,
+            builtAt: new Date().toISOString(),
+          },
+          null,
+          2
+        ),
+      });
+    },
+  };
+}
 
 export default defineConfig({
   base: './',
   define: {
     __D2DF_ENABLE_TEST_HOOK__: JSON.stringify(process.env.VITE_ENABLE_TEST_HOOK === '1'),
+    __D2DF_BUILD_ID__: JSON.stringify(BUILD_ID),
   },
   plugins: [
     tailwindcss(),
+    emitVersionJsonPlugin(BUILD_ID),
     VitePWA({
       registerType: 'autoUpdate',
       includeAssets: ['icon.svg', 'apple-touch-icon.png', 'pwa-192x192.png', 'pwa-512x512.png', 'pwa-maskable-512x512.png'],
@@ -47,14 +75,23 @@ export default defineConfig({
         ],
       },
       workbox: {
+        skipWaiting: true,
+        clientsClaim: true,
+        cleanupOutdatedCaches: true,
         globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
+        globIgnores: ['**/version.json'],
         maximumFileSizeToCacheInBytes: 12 * 1024 * 1024,
         runtimeCaching: [
           {
-            urlPattern: /doom2df\.wasm$/i,
-            handler: 'StaleWhileRevalidate',
+            urlPattern: /\/version\.json(\?.*)?$/i,
+            handler: 'NetworkOnly',
+          },
+          {
+            urlPattern: /doom2df\.wasm(\?.*)?$/i,
+            handler: 'NetworkFirst',
             options: {
               cacheName: 'd2df-wasm-engine',
+              networkTimeoutSeconds: 5,
               expiration: {
                 maxEntries: 2,
                 maxAgeSeconds: 60 * 60 * 24 * 30,
@@ -65,7 +102,7 @@ export default defineConfig({
             },
           },
           {
-            urlPattern: /\/assets\/manifest\.json$/i,
+            urlPattern: /\/assets\/manifest\.json(\?.*)?$/i,
             handler: 'NetworkFirst',
             options: {
               cacheName: 'd2df-assets-manifest',
