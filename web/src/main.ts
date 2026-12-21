@@ -2,6 +2,7 @@ import './style.css';
 import {
   createElement,
   Download,
+  ExternalLink,
   FolderArchive,
   Gamepad2,
   HardDrive,
@@ -17,10 +18,14 @@ import {
   X,
 } from 'lucide';
 import {
+  clearAllSavedData,
   exportSavesJson,
+  extractConfigLanguage,
   importSavesJson,
+  isSaveArchiveFile,
   removePersistedFile,
   saveCustomWadFile,
+  updatePersistedConfigLanguage,
   type AssetLoadProgress,
   type AssetManifest,
   type WadTargetDir,
@@ -31,6 +36,7 @@ import { TouchGamepadOverlay, type TouchMode } from './engine/touch';
 import { NetworkLobbyController } from './net/lobbyUi';
 import { PwaController } from './ui/pwa';
 import { getAllUserFiles, type UserFileRecord } from './wasi/idb';
+import { isDownloadedResourcePath } from './wasi/vfs';
 
 type DrawerTab = 'network' | 'wads' | 'saves' | 'controls';
 type PixelScale = 'auto' | '1x' | '2x';
@@ -64,7 +70,8 @@ class Doom2DFApp {
   private touchOverlay!: TouchGamepadOverlay;
   private netRefreshTimer = 0;
 
-  private lang: GameLang = (localStorage.getItem('d2df_lang') as GameLang) || 'Russian';
+  private langExplicit = localStorage.getItem('d2df_lang') !== null;
+  private lang: GameLang = (localStorage.getItem('d2df_lang') as GameLang) || 'English';
   private pixelScale: PixelScale = (localStorage.getItem('d2df_scale') as PixelScale) || 'auto';
   private touchMode: TouchMode = (localStorage.getItem('d2df_touch') as TouchMode) || 'auto';
   private volume = Number(localStorage.getItem('d2df_vol') ?? '0.85');
@@ -79,6 +86,7 @@ class Doom2DFApp {
   private logs: Array<{ stream: 'stdout' | 'stderr'; line: string }> = [];
   private toastMsg = '';
   private toastTimer = 0;
+  private resetConfirmPending = false;
 
   // DOM refs
   private overlayEl!: HTMLElement;
@@ -113,68 +121,76 @@ class Doom2DFApp {
 
   private renderShell(): void {
     this.root.innerHTML = `
-      <header class="h-[52px] shrink-0 bg-[#14181e] border-b border-[#242b35] px-4 flex items-center justify-between gap-4 select-none z-20">
-        <div class="flex items-center gap-3 min-w-0">
-          <div class="w-7 h-7 bg-[#e8482b] flex items-center justify-center shrink-0">
-            <span class="font-display font-extrabold text-sm tracking-tight text-[#0d0f12]">2D</span>
+      <header class="h-11 sm:h-[52px] shrink-0 bg-[#14181e] border-b border-[#242b35] px-2 sm:px-4 flex items-center justify-between gap-1.5 sm:gap-4 select-none z-20 overflow-hidden">
+        <a id="repo-brand-link"
+          href="https://github.com/albrys-klanky/Web-Doom2D-Forever"
+          target="_blank"
+          rel="noopener noreferrer"
+          title="Web Doom 2D Forever — GitHub Repository"
+          class="flex items-center gap-2 sm:gap-3 min-w-0 group cursor-pointer">
+          <div class="w-6 h-6 sm:w-7 sm:h-7 bg-[#e8482b] group-hover:bg-[#f0563a] transition-colors flex items-center justify-center shrink-0">
+            <span class="font-display font-extrabold text-xs sm:text-sm tracking-tight text-[#0d0f12]">2D</span>
           </div>
-          <div class="flex items-baseline gap-2 truncate">
-            <h1 class="font-display font-bold text-lg tracking-wider uppercase text-[#f1f5f9] leading-none">
-              DOOM 2D FOREVER
+          <div class="flex items-baseline gap-2 min-w-0">
+            <h1 class="font-display font-bold text-xs sm:text-lg tracking-wide sm:tracking-wider uppercase text-[#f1f5f9] group-hover:text-white leading-none truncate transition-colors">
+              WEB DOOM 2D FOREVER
             </h1>
-            <span class="hidden sm:inline text-xs text-[#8e99a8] font-mono-code">WASM</span>
+            <span class="hidden sm:inline-flex items-center gap-1 text-xs text-[#8e99a8] group-hover:text-[#cbd5e1] font-mono-code shrink-0 transition-colors">
+              <span>WASM</span>
+              ${iconSvg(ExternalLink, 'w-3 h-3')}
+            </span>
           </div>
-        </div>
+        </a>
 
-        <div class="flex items-center gap-2 sm:gap-3">
-          <div class="flex items-center gap-1.5 bg-[#0d0f12] border border-[#242b35] px-2 h-8">
+        <div class="flex items-center gap-1 sm:gap-3 shrink-0">
+          <div class="flex items-center gap-1.5 bg-[#0d0f12] border border-[#242b35] px-1.5 sm:px-2 h-7 sm:h-8">
             <button id="btn-mute" type="button" title="Audio" class="text-[#cbd5e1] hover:text-white cursor-pointer flex items-center">
-              ${iconSvg(this.muted ? VolumeX : Volume2, 'w-4 h-4')}
+              ${iconSvg(this.muted ? VolumeX : Volume2, 'w-3.5 h-3.5 sm:w-4 sm:h-4')}
             </button>
             <input id="vol-slider" type="range" min="0" max="100" value="${Math.round(this.volume * 100)}"
-              class="w-16 sm:w-20 accent-[#e8482b] cursor-pointer h-1" aria-label="Volume" />
+              class="hidden sm:block w-16 md:w-20 accent-[#e8482b] cursor-pointer h-1" aria-label="Volume" />
           </div>
 
-          <div class="hidden md:flex items-center bg-[#0d0f12] border border-[#242b35] h-8 text-xs font-mono-code">
-            <button data-scale="auto" class="scale-btn px-2 h-full cursor-pointer transition-colors">AUTO</button>
-            <button data-scale="1x" class="scale-btn px-2 h-full cursor-pointer border-l border-[#242b35] transition-colors">1X</button>
-            <button data-scale="2x" class="scale-btn px-2 h-full cursor-pointer border-l border-[#242b35] transition-colors">2X</button>
+          <div class="hidden md:flex items-center bg-[#0d0f12] border border-[#242b35] h-8 text-xs font-mono-code" title="Canvas render resolution scaling">
+            <button data-scale="auto" title="AUTO: smooth viewport fit / native DPI" class="scale-btn px-2 h-full cursor-pointer transition-colors">AUTO</button>
+            <button data-scale="1x" title="1X: 1:1 native pixel resolution (sharpest)" class="scale-btn px-2 h-full cursor-pointer border-l border-[#242b35] transition-colors">1X</button>
+            <button data-scale="2x" title="2X: half internal resolution (2x chunky retro pixels)" class="scale-btn px-2 h-full cursor-pointer border-l border-[#242b35] transition-colors">2X</button>
           </div>
 
-          <div class="flex items-center bg-[#0d0f12] border border-[#242b35] h-8 text-xs font-mono-code">
-            <button data-lang="Russian" class="lang-btn px-2 h-full cursor-pointer transition-colors">RU</button>
-            <button data-lang="English" class="lang-btn px-2 h-full cursor-pointer border-l border-[#242b35] transition-colors">EN</button>
+          <div class="flex items-center bg-[#0d0f12] border border-[#242b35] h-7 sm:h-8 text-[11px] sm:text-xs font-mono-code" title="Game UI language">
+            <button data-lang="Russian" title="Russian language" class="lang-btn px-1.5 sm:px-2 h-full cursor-pointer transition-colors">RU</button>
+            <button data-lang="English" title="English language" class="lang-btn px-1.5 sm:px-2 h-full cursor-pointer border-l border-[#242b35] transition-colors">EN</button>
           </div>
 
           <button id="btn-fullscreen" type="button" title="Fullscreen"
-            class="h-8 w-8 flex items-center justify-center bg-[#0d0f12] border border-[#242b35] text-[#cbd5e1] hover:text-white hover:border-[#3b4656] cursor-pointer">
-            ${iconSvg(Maximize2, 'w-4 h-4')}
+            class="h-7 w-7 sm:h-8 sm:w-8 flex items-center justify-center bg-[#0d0f12] border border-[#242b35] text-[#cbd5e1] hover:text-white hover:border-[#3b4656] cursor-pointer">
+            ${iconSvg(Maximize2, 'w-3.5 h-3.5 sm:w-4 sm:h-4')}
           </button>
         </div>
 
-        <div class="flex items-center gap-1.5">
+        <div class="flex items-center gap-1 sm:gap-1.5 shrink-0">
           <button id="btn-pwa-install" type="button" title="Install as App"
-            class="hidden h-8 px-2.5 flex items-center gap-1.5 bg-[#e8482b] hover:bg-[#f0563a] text-xs font-semibold text-white cursor-pointer">
+            class="hidden h-7 sm:h-8 px-2 sm:px-2.5 flex items-center gap-1.5 bg-[#e8482b] hover:bg-[#f0563a] text-xs font-semibold text-white cursor-pointer">
             ${iconSvg(Download, 'w-3.5 h-3.5')}
             <span class="hidden sm:inline">Install</span>
           </button>
-          <button data-drawer="network" type="button"
-            class="drawer-open-btn h-8 px-2.5 flex items-center gap-1.5 bg-[#1b212a] hover:bg-[#242c38] border border-[#2a3340] text-xs font-medium text-[#e2e8f0] cursor-pointer">
+          <button data-drawer="network" type="button" title="Network"
+            class="drawer-open-btn h-7 sm:h-8 px-1.5 sm:px-2.5 flex items-center gap-1.5 bg-[#1b212a] hover:bg-[#242c38] border border-[#2a3340] text-xs font-medium text-[#e2e8f0] cursor-pointer">
             ${iconSvg(Network, 'w-3.5 h-3.5 text-[#e8482b]')}
             <span class="hidden sm:inline">Network</span>
           </button>
-          <button data-drawer="wads" type="button"
-            class="drawer-open-btn h-8 px-2.5 flex items-center gap-1.5 bg-[#1b212a] hover:bg-[#242c38] border border-[#2a3340] text-xs font-medium text-[#e2e8f0] cursor-pointer">
+          <button data-drawer="wads" type="button" title="WADs"
+            class="drawer-open-btn h-7 sm:h-8 px-1.5 sm:px-2.5 flex items-center gap-1.5 bg-[#1b212a] hover:bg-[#242c38] border border-[#2a3340] text-xs font-medium text-[#e2e8f0] cursor-pointer">
             ${iconSvg(FolderArchive, 'w-3.5 h-3.5 text-[#f5a623]')}
             <span class="hidden md:inline">WAD</span>
           </button>
-          <button data-drawer="saves" type="button"
-            class="drawer-open-btn h-8 px-2.5 flex items-center gap-1.5 bg-[#1b212a] hover:bg-[#242c38] border border-[#2a3340] text-xs font-medium text-[#e2e8f0] cursor-pointer">
+          <button data-drawer="saves" type="button" title="Saves"
+            class="drawer-open-btn h-7 sm:h-8 px-1.5 sm:px-2.5 flex items-center gap-1.5 bg-[#1b212a] hover:bg-[#242c38] border border-[#2a3340] text-xs font-medium text-[#e2e8f0] cursor-pointer">
             ${iconSvg(HardDrive, 'w-3.5 h-3.5 text-[#cbd5e1]')}
             <span class="hidden lg:inline">Saves</span>
           </button>
-          <button data-drawer="controls" type="button"
-            class="drawer-open-btn h-8 px-2.5 flex items-center gap-1.5 bg-[#1b212a] hover:bg-[#242c38] border border-[#2a3340] text-xs font-medium text-[#e2e8f0] cursor-pointer">
+          <button data-drawer="controls" type="button" title="Controls"
+            class="drawer-open-btn h-7 sm:h-8 px-1.5 sm:px-2.5 flex items-center gap-1.5 bg-[#1b212a] hover:bg-[#242c38] border border-[#2a3340] text-xs font-medium text-[#e2e8f0] cursor-pointer">
             ${iconSvg(Gamepad2, 'w-3.5 h-3.5 text-[#cbd5e1]')}
             <span class="hidden xl:inline">Controls</span>
           </button>
@@ -185,15 +201,15 @@ class Doom2DFApp {
         <canvas id="d2df-canvas" tabindex="0" class="pixel-canvas w-full h-full block focus:outline-none"></canvas>
 
         <!-- Clean launch & asset loading overlay -->
-        <div id="launch-overlay" class="absolute inset-0 bg-[#08090b]/92 flex items-center justify-center p-6 z-10">
-          <div class="w-full max-w-md bg-[#14181e] border border-[#242b35] p-6">
+        <div id="launch-overlay" class="absolute inset-0 bg-[#08090b]/92 flex items-center justify-center p-3 sm:p-6 z-10">
+          <div class="w-full max-w-md bg-[#14181e] border border-[#242b35] p-4 sm:p-6">
             <div class="flex items-center gap-3 mb-4">
               <div class="w-10 h-10 bg-[#e8482b] flex items-center justify-center shrink-0">
                 <span class="font-display font-extrabold text-xl text-[#0d0f12]">2D</span>
               </div>
               <div>
                 <h2 id="overlay-title" class="font-display font-bold text-2xl tracking-wide uppercase text-white leading-tight">
-                  DOOM 2D FOREVER
+                  WEB DOOM 2D FOREVER
                 </h2>
                 <p id="overlay-sub" class="text-xs text-[#8e99a8]">
                   Free Pascal engine port to WebAssembly + WebGL2 + Web Audio + WebRTC P2P
@@ -238,9 +254,9 @@ class Doom2DFApp {
         <div id="touch-overlay" class="hidden pointer-events-none absolute inset-0 z-15"></div>
 
         <!-- Optional virtual text input bar triggered by engine sys_show_keyboard -->
-        <div id="mobile-input-wrap" class="hidden absolute bottom-3 left-1/2 -translate-x-1/2 bg-[#14181e] border border-[#2c3543] p-2 flex items-center gap-2 z-20">
+        <div id="mobile-input-wrap" class="hidden absolute bottom-2 left-1/2 -translate-x-1/2 max-w-[calc(100vw-1rem)] bg-[#14181e] border border-[#2c3543] p-1.5 sm:p-2 flex items-center gap-1.5 sm:gap-2 z-20">
           <input id="mobile-text-input" type="text" placeholder="Send text to game..."
-            class="bg-[#0d0f12] border border-[#242b35] px-2.5 py-1.5 text-sm text-white w-56 focus:outline-none focus:border-[#e8482b]" />
+            class="bg-[#0d0f12] border border-[#242b35] px-2.5 py-1.5 text-sm text-white w-44 sm:w-56 min-w-0 flex-1 focus:outline-none focus:border-[#e8482b]" />
           <button id="mobile-text-send" type="button" class="px-3 py-1.5 bg-[#e8482b] text-xs font-semibold text-white cursor-pointer">OK</button>
           <button id="mobile-text-close" type="button" class="p-1.5 text-[#8e99a8] hover:text-white cursor-pointer">${iconSvg(X, 'w-4 h-4')}</button>
         </div>
@@ -273,7 +289,7 @@ class Doom2DFApp {
 
       <!-- Slide-over side drawer -->
       <aside id="side-drawer"
-        class="fixed top-[52px] right-0 bottom-0 w-full max-w-[430px] bg-[#14181e] border-l border-[#242b35] z-30 transform translate-x-full transition-transform duration-200 flex flex-col">
+        class="fixed top-11 sm:top-[52px] right-0 bottom-0 w-full max-w-[430px] bg-[#14181e] border-l border-[#242b35] z-30 transform translate-x-full transition-transform duration-200 flex flex-col">
         <div class="h-11 px-3 border-b border-[#242b35] flex items-center justify-between shrink-0">
           <div class="flex items-center gap-1">
             <button data-tab="network" class="tab-btn px-2 py-1.5 text-xs font-semibold cursor-pointer">Network</button>
@@ -334,6 +350,9 @@ class Doom2DFApp {
         }
       },
       onShowKeyboard: (show) => {
+        if (show && !this.touchOverlay?.shouldBeVisible()) {
+          return;
+        }
         this.mobileInputWrapEl.classList.toggle('hidden', !show);
         if (show) {
           this.runtime.setCaptured(false);
@@ -373,7 +392,7 @@ class Doom2DFApp {
       ensureEngineRunning: async () => {
         if (!this.runtime.isRunning()) {
           this.logs = [];
-          await this.runtime.start({ lang: this.lang });
+          await this.runtime.start({ lang: this.langExplicit ? this.lang : undefined });
         }
       },
       showToast: (msg) => this.showToast(msg),
@@ -471,13 +490,20 @@ class Doom2DFApp {
     this.root.querySelectorAll<HTMLButtonElement>('.lang-btn').forEach((btn) => {
       btn.addEventListener('click', () => {
         const nextLang = btn.dataset.lang as GameLang;
-        if (nextLang === this.lang) return;
+        if (nextLang === this.lang && this.langExplicit) return;
         this.lang = nextLang;
+        this.langExplicit = true;
         localStorage.setItem('d2df_lang', nextLang);
         this.syncToggleButtons();
         if (this.runtime.isRunning()) {
-          this.showToast('Language change takes effect after restarting the game');
+          this.runtime.queueConsoleCommand(`g_language ${nextLang}`);
+          this.showToast(`Language: ${nextLang}`);
+        } else {
+          void updatePersistedConfigLanguage(nextLang, this.runtime.getVfs()).then(() => {
+            void this.refreshUserFiles();
+          });
         }
+        this.canvas.focus();
       });
     });
 
@@ -536,6 +562,20 @@ class Doom2DFApp {
       this.mobileInputWrapEl.classList.add('hidden');
       this.runtime.setCaptured(!this.drawerOpen);
       this.canvas.focus();
+    });
+
+    this.mobileInputEl.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        this.root.querySelector<HTMLButtonElement>('#mobile-text-send')?.click();
+      } else if (e.key === 'Escape') {
+        e.preventDefault();
+        this.root.querySelector<HTMLButtonElement>('#mobile-text-close')?.click();
+      } else if (e.key === 'Backspace' && this.mobileInputEl.value.length === 0) {
+        e.preventDefault();
+        this.runtime.getInput().sendSyntheticKey('Backspace', true);
+        this.runtime.getInput().sendSyntheticKey('Backspace', false);
+      }
     });
   }
 
@@ -620,6 +660,16 @@ class Doom2DFApp {
     try {
       this.userFiles = await getAllUserFiles();
       this.userFiles.sort((a, b) => a.path.localeCompare(b.path));
+      const cfg = this.userFiles.find((f) => f.path.toLowerCase() === '/dfconfig.cfg');
+      if (cfg) {
+        const cfgLang = extractConfigLanguage(cfg.bytes);
+        if (cfgLang) {
+          this.lang = cfgLang;
+          this.langExplicit = true;
+          localStorage.setItem('d2df_lang', cfgLang);
+          this.syncToggleButtons();
+        }
+      }
       if (this.drawerOpen && (this.drawerTab === 'wads' || this.drawerTab === 'saves')) {
         this.renderDrawerContent();
       }
@@ -640,16 +690,19 @@ class Doom2DFApp {
     this.touchOverlay?.setEngineRunning(status === 'running');
     if (status === 'running') {
       this.overlayEl.classList.add('hidden');
+      this.runtime.setCaptured(!this.drawerOpen);
       this.canvas.focus();
       return;
     }
 
+    this.mobileInputWrapEl.classList.add('hidden');
+    this.runtime.setCaptured(false);
     this.overlayEl.classList.remove('hidden');
     const busy = status === 'loading-assets' || status === 'loading-wasm';
     this.playBtnEl.disabled = busy;
 
     if (status === 'idle') {
-      this.overlayTitleEl.textContent = 'DOOM 2D FOREVER';
+      this.overlayTitleEl.textContent = 'WEB DOOM 2D FOREVER';
       this.overlaySubEl.textContent = this.manifest
         ? `Official DF-Assets ready (${formatBytes(this.manifest.totalBytes)})`
         : 'Free Pascal engine port to WebAssembly + WebGL2 + Web Audio';
@@ -683,7 +736,7 @@ class Doom2DFApp {
   private async launchGame(): Promise<void> {
     this.logs = [];
     this.closeDrawer();
-    await this.runtime.start({ lang: this.lang });
+    await this.runtime.start({ lang: this.langExplicit ? this.lang : undefined });
   }
 
   private renderDrawerContent(): void {
@@ -703,6 +756,9 @@ class Doom2DFApp {
 
   private renderWadsTab(): void {
     const customWads = this.userFiles.filter((f) => f.isCustomWad);
+    const downloadedWads = this.userFiles.filter(
+      (f) => !f.isCustomWad && isDownloadedResourcePath(f.path)
+    );
     const officialFiles = this.manifest?.files ?? [];
 
     this.drawerBodyEl.innerHTML = `
@@ -749,6 +805,33 @@ class Doom2DFApp {
             ? `<p class="text-xs text-[#64748b] bg-[#0d0f12] border border-[#1e242d] px-3 py-2.5">No custom WADs uploaded yet.</p>`
             : `<ul class="divide-y divide-[#1e242d] border border-[#242b35] bg-[#0d0f12]">
                 ${customWads
+                  .map(
+                    (f) => `
+                  <li class="px-3 py-2 flex items-center justify-between gap-2 text-xs">
+                    <div class="min-w-0">
+                      <div class="font-mono-code text-[#f1f5f9] truncate">${escapeHtml(f.path)}</div>
+                      <div class="text-[11px] text-[#64748b]">${formatBytes(f.bytes.byteLength)}</div>
+                    </div>
+                    <button data-del-path="${escapeHtml(f.path)}" type="button" title="Delete"
+                      class="del-user-file p-1.5 text-[#8e99a8] hover:text-[#ef4444] cursor-pointer shrink-0">
+                      ${iconSvg(Trash2, 'w-3.5 h-3.5')}
+                    </button>
+                  </li>`
+                  )
+                  .join('')}
+              </ul>`
+        }
+      </section>
+
+      <section class="space-y-2 pt-2 border-t border-[#242b35]">
+        <h3 class="text-xs font-semibold uppercase tracking-wider text-[#94a3b8]">
+          Server Downloads (${downloadedWads.length})
+        </h3>
+        ${
+          downloadedWads.length === 0
+            ? `<p class="text-xs text-[#64748b] bg-[#0d0f12] border border-[#1e242d] px-3 py-2.5">Maps/WADs downloaded when joining multiplayer servers will be cached here.</p>`
+            : `<ul class="divide-y divide-[#1e242d] border border-[#242b35] bg-[#0d0f12]">
+                ${downloadedWads
                   .map(
                     (f) => `
                   <li class="px-3 py-2 flex items-center justify-between gap-2 text-xs">
@@ -832,13 +915,14 @@ class Doom2DFApp {
   }
 
   private renderSavesTab(): void {
-    const saveFiles = this.userFiles.filter((f) => !f.isCustomWad);
+    const saveFiles = this.userFiles.filter((f) => isSaveArchiveFile(f));
 
     this.drawerBodyEl.innerHTML = `
       <section class="space-y-2.5">
         <p class="text-xs text-[#94a3b8] leading-relaxed">
-          Configuration <span class="font-mono-code text-[#e2e8f0]">/dfconfig.cfg</span> and saves from
-          <span class="font-mono-code text-[#e2e8f0]">/data/saves/</span> are automatically persisted to IndexedDB.
+          Configuration <span class="font-mono-code text-[#e2e8f0]">/dfconfig.cfg</span>, saves
+          (<span class="font-mono-code text-[#e2e8f0]">/data/saves/</span>), server downloads, and hash caches are automatically persisted to IndexedDB.
+          Delete <span class="font-mono-code text-[#e2e8f0]">/dfconfig.cfg</span> alone to reset game settings, or use Full Reset below.
         </p>
 
         <div class="flex items-center gap-2">
@@ -883,6 +967,32 @@ class Doom2DFApp {
                   )
                   .join('')}
               </ul>`
+        }
+      </section>
+
+      <section class="space-y-2 pt-3 border-t border-[#242b35]">
+        <h3 class="text-xs font-semibold uppercase tracking-wider text-[#f87171]">Reset Storage</h3>
+        ${
+          this.resetConfirmPending
+            ? `<div class="border border-[#ef4444]/60 bg-[#0d0f12] p-3 space-y-2.5">
+                <p class="text-xs text-[#fecaca] leading-relaxed">
+                  Erase <span class="font-mono-code">/dfconfig.cfg</span>, all saves, custom WADs, downloaded server resources, and browser preferences to return to first-launch state?
+                </p>
+                <div class="flex items-center gap-2">
+                  <button id="btn-confirm-reset-all" type="button"
+                    class="flex-1 h-8 px-3 bg-[#dc2626] hover:bg-[#ef4444] text-xs font-semibold text-white cursor-pointer">
+                    Confirm Reset
+                  </button>
+                  <button id="btn-cancel-reset-all" type="button"
+                    class="h-8 px-3 bg-[#1b212a] hover:bg-[#242c38] border border-[#2a3340] text-xs font-medium text-[#e2e8f0] cursor-pointer">
+                    Cancel
+                  </button>
+                </div>
+              </div>`
+            : `<button id="btn-reset-all-data" type="button"
+                class="w-full h-9 px-3 bg-[#1b212a] hover:bg-[#2b171b] border border-[#7f1d1d] text-xs font-semibold text-[#fca5a5] flex items-center justify-center gap-1.5 cursor-pointer transition-colors">
+                ${iconSvg(Trash2, 'w-3.5 h-3.5')}<span>Reset All Saved Data (First Launch)</span>
+              </button>`
         }
       </section>
     `;
@@ -939,6 +1049,49 @@ class Doom2DFApp {
         void removePersistedFile(path, this.runtime.getVfs()).then(() => this.refreshUserFiles());
       });
     });
+
+    this.drawerBodyEl.querySelector('#btn-reset-all-data')?.addEventListener('click', () => {
+      this.resetConfirmPending = true;
+      this.renderSavesTab();
+    });
+
+    this.drawerBodyEl.querySelector('#btn-cancel-reset-all')?.addEventListener('click', () => {
+      this.resetConfirmPending = false;
+      this.renderSavesTab();
+    });
+
+    this.drawerBodyEl.querySelector('#btn-confirm-reset-all')?.addEventListener('click', () => {
+      const btn = this.drawerBodyEl.querySelector<HTMLButtonElement>('#btn-confirm-reset-all');
+      if (btn) btn.disabled = true;
+      void this.performFullReset();
+    });
+  }
+
+  private async performFullReset(): Promise<void> {
+    if (this.runtime.isRunning()) {
+      await this.runtime.stop();
+    }
+    await clearAllSavedData({ includeAssetsCache: false, vfs: this.runtime.getVfs() });
+    this.lang = 'English';
+    this.langExplicit = false;
+    this.pixelScale = 'auto';
+    this.touchMode = 'auto';
+    this.volume = 0.85;
+    this.muted = false;
+    this.resetConfirmPending = false;
+    this.runtime.setPixelScaleMode('auto');
+    this.touchOverlay.setMode('auto');
+    this.runtime.getAudio().setUserVolume(0.85);
+    this.runtime.getAudio().setUserMuted(false);
+    const volSlider = this.root.querySelector<HTMLInputElement>('#vol-slider');
+    if (volSlider) volSlider.value = '85';
+    this.muteBtnEl.innerHTML = iconSvg(Volume2, 'w-4 h-4');
+    this.lobby.resetToDefaults();
+    this.syncToggleButtons();
+    await this.refreshUserFiles();
+    this.updateStatus('idle');
+    this.renderSavesTab();
+    this.showToast('All saved data erased — ready for first launch');
   }
 
   private renderControlsTab(): void {

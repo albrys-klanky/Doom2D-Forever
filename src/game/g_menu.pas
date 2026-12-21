@@ -93,6 +93,12 @@ end;
 
 
 procedure ProcSelectModel(Sender: TGUIControl); forward;
+procedure ProcApplyOptions(); forward;
+
+procedure ProcApplyOptionsCB(Sender: TGUIControl);
+begin
+  ProcApplyOptions();
+end;
 
 procedure ProcApplyOptions();
 var
@@ -1279,9 +1285,14 @@ var
   s: ShortString;
 {$IFDEF ENABLE_SOUND}
   snd: TPlayableSound;
+{$IFDEF USE_WEB}
+  maxWaitTicks: Int64;
+{$ENDIF}
 {$ENDIF}
   res: Boolean;
 begin
+  g_Console_WriteGameConfig();
+
 {$IFDEF ENABLE_SOUND}
   g_Game_StopAllSounds(True);
   case (Random(18)) of
@@ -1313,7 +1324,13 @@ begin
     if res then
     begin
       snd.Play(True);
+{$IFDEF USE_WEB}
+      maxWaitTicks := sys_GetTicks() + 650;
+      while snd.IsPlaying() and (sys_GetTicks() < maxWaitTicks) do
+        sys_Delay(10);
+{$ELSE}
       repeat until not snd.IsPlaying();
+{$ENDIF}
     end;
   finally
     snd.Destroy();
@@ -2176,6 +2193,7 @@ begin
   gLanguage := LANGUAGE_RUSSIAN;
   gLanguageChange := True;
   gAskLanguage := False;
+  g_Console_WriteGameConfig();
 end;
 
 procedure ProcSetFirstEnglishLanguage;
@@ -2183,6 +2201,7 @@ begin
   gLanguage := LANGUAGE_ENGLISH;
   gLanguageChange := True;
   gAskLanguage := False;
+  g_Console_WriteGameConfig();
 end;
 
 procedure ProcRecallAddress();
@@ -2301,6 +2320,7 @@ begin
     end;
   end;
 
+  Menu.OnClose := @ProcApplyOptions;
   Menu.DefControl := 'mOptionsPlayers'+s+'Menu';
 end;
 
@@ -3089,6 +3109,7 @@ begin
     AddText(_lc[I_MENU_VIDEO_NEED_RESTART], Round(gScreenWidth*0.6));
     ReAlign();
   end;
+  Menu.OnClose := @ProcApplyOptions;
   Menu.DefControl := 'mOptionsVideoMenu';
 
   Menu := g_GUI_AddWindow(TGUIWindow.Create('OptionsVideoResMenu'));
@@ -3176,6 +3197,7 @@ begin
     end;
     ReAlign();
   end;
+  Menu.OnClose := @ProcApplyOptions;
   Menu.DefControl := 'mOptionsSoundMenu';
 {$ENDIF}
 
@@ -3294,6 +3316,7 @@ begin
     end;
     ReAlign();
   end;
+  Menu.OnClose := @ProcApplyOptions;
   Menu.DefControl := 'mOptionsGameMenu';
 
   Menu := g_GUI_AddWindow(TGUIWindow.Create('OptionsControlsMenu'));
@@ -3321,6 +3344,7 @@ begin
       AddButton(nil, _lc[I_MENU_CONTROL_TOUCH], 'OptionsControlsTouchMenu');
     end;
   end;
+  Menu.OnClose := @ProcApplyOptions;
   Menu.DefControl := 'mOptionsControlsMenu';
 
   Menu := g_GUI_AddWindow(TGUIWindow.Create('OptionsControlsP1Menu'));
@@ -3339,6 +3363,7 @@ begin
     AddKeyRead2(_lc[I_MENU_CONTROL_STRAFE]).Name := _lc[I_MENU_CONTROL_STRAFE];
     AddKeyRead2(_lc[I_MENU_CONTROL_DROPFLAG]).Name := _lc[I_MENU_CONTROL_DROPFLAG];
   end;
+  Menu.OnClose := @ProcApplyOptions;
   Menu.DefControl := 'mOptionsControlsP1Menu';
 
   Menu := g_GUI_AddWindow(TGUIWindow.Create('OptionsControlsP1MenuWeapons'));
@@ -3349,6 +3374,7 @@ begin
       AddKeyRead2(_lc[TStrings_Locale(Cardinal(I_GAME_WEAPON0) + i)]).Name :=
         _lc[TStrings_Locale(Cardinal(I_GAME_WEAPON0) + i)];
   end;
+  Menu.OnClose := @ProcApplyOptions;
   Menu.DefControl := 'mOptionsControlsP1MenuWeapons';
 
   Menu := g_GUI_AddWindow(TGUIWindow.Create('OptionsControlsP2Menu'));
@@ -3367,6 +3393,7 @@ begin
     AddKeyRead2(_lc[I_MENU_CONTROL_STRAFE]).Name := _lc[I_MENU_CONTROL_STRAFE];
     AddKeyRead2(_lc[I_MENU_CONTROL_DROPFLAG]).Name := _lc[I_MENU_CONTROL_DROPFLAG];
   end;
+  Menu.OnClose := @ProcApplyOptions;
   Menu.DefControl := 'mOptionsControlsP2Menu';
 
   Menu := g_GUI_AddWindow(TGUIWindow.Create('OptionsControlsP2MenuWeapons'));
@@ -3377,6 +3404,7 @@ begin
       AddKeyRead2(_lc[TStrings_Locale(Cardinal(I_GAME_WEAPON0) + i)]).Name :=
         _lc[TStrings_Locale(Cardinal(I_GAME_WEAPON0) + i)];
   end;
+  Menu.OnClose := @ProcApplyOptions;
   Menu.DefControl := 'mOptionsControlsP2MenuWeapons';
 
   Menu := g_GUI_AddWindow(TGUIWindow.Create('OptionsControlsJoystickMenu'));
@@ -3390,6 +3418,7 @@ begin
         Max := 20
       end
   end;
+  Menu.OnClose := @ProcApplyOptions;
   Menu.DefControl := 'mOptionsControlsJoystickMenu';
 
   Menu := g_GUI_AddWindow(TGUIWindow.Create('OptionsControlsTouchMenu'));
@@ -3429,6 +3458,7 @@ begin
       OnChange := @ProcChangeTouchSettings;
     end;
   end;
+  Menu.OnClose := @ProcApplyOptions;
   Menu.DefControl := 'mOptionsControlsTouchMenu';
 
   Menu := g_GUI_AddWindow(TGUIWindow.Create('OptionsPlayersMenu'));
@@ -3438,6 +3468,7 @@ begin
     AddButton(nil, _lc[I_MENU_PLAYER_1], 'OptionsPlayersP1Menu');
     AddButton(nil, _lc[I_MENU_PLAYER_2], 'OptionsPlayersP2Menu');
   end;
+  Menu.OnClose := @ProcApplyOptions;
   Menu.DefControl := 'mOptionsPlayersMenu';
 
   CreatePlayerOptionsMenu('P1');
@@ -3504,6 +3535,7 @@ begin
     end;
     ReAlign();
   end;
+  Menu.OnClose := @ProcApplyOptions;
   Menu.DefControl := 'mOptionsPlayersP1WeaponMenu';
 
   Menu := g_GUI_AddWindow(TGUIWindow.Create('OptionsPreferencesP1WeaponMenu'));
@@ -3532,6 +3564,7 @@ begin
       ItemIndex := WP_LAST + 1;
     end;
   end;
+  Menu.OnClose := @ProcApplyOptions;
   Menu.DefControl := 'mOptionsPreferencesP1WeaponMenu';
 
   Menu := g_GUI_AddWindow(TGUIWindow.Create('OptionsPlayersP2WeaponMenu'));
@@ -3561,6 +3594,7 @@ begin
     end;
     ReAlign();
   end;
+  Menu.OnClose := @ProcApplyOptions;
   Menu.DefControl := 'mOptionsPlayersP2WeaponMenu';
 
   Menu := g_GUI_AddWindow(TGUIWindow.Create('OptionsPreferencesP2WeaponMenu'));
@@ -3589,6 +3623,7 @@ begin
       ItemIndex := WP_LAST + 1;
     end;
   end;
+  Menu.OnClose := @ProcApplyOptions;
   Menu.DefControl := 'mOptionsPreferencesP2WeaponMenu';
 
   Menu := g_GUI_AddWindow(TGUIWindow.Create('OptionsLanguageMenu'));
@@ -3599,6 +3634,7 @@ begin
     AddButton(@ProcSetEnglishLanguage, _lc[I_MENU_LANGUAGE_ENGLISH]);
     ReAlign();
   end;
+  Menu.OnClose := @ProcApplyOptions;
   Menu.DefControl := 'mOptionsLanguageMenu';
 
   Menu := CreateYNMenu('DefaultOptionsMenu', _lc[I_MENU_SET_DEFAULT_PROMPT], Round(gScreenWidth*0.6),

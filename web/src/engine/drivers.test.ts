@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
-import { InputHost, WEB_EV_BLUR, WEB_EV_KEYDOWN, WEB_EV_KEYUP, WEB_EV_RESIZE, WEB_EV_TEXT } from './input';
+import { InputHost, VIRTUAL_KEY_MAP, WEB_EV_BLUR, WEB_EV_KEYDOWN, WEB_EV_KEYUP, WEB_EV_RESIZE, WEB_EV_TEXT, WEB_EV_VKEY } from './input';
+import { TouchGamepadOverlay } from './touch';
 import { encodeCp1251, quoteConsoleArg } from './runtime';
-import { WebAudioHost } from './webaudio';
+import { doomPanToWebAudio, WebAudioHost } from './webaudio';
 
 describe('Web Runtime Helpers (CP1251 & Console Argument Quoting)', () => {
   it('encodes ASCII and Russian Windows-1251 characters identically to Doom2DF', () => {
@@ -108,6 +109,106 @@ describe('InputHost Event Queue & WASM Memory Marshalling', () => {
       expect(input.pollNextEvent(mem, 0, 4, 8, 12)).toBe(1);
       expect(dv.getInt32(0, true)).toBe(WEB_EV_BLUR);
       expect(input.pollNextEvent(mem, 0, 4, 8, 12)).toBe(0);
+      input.detach();
+    } finally {
+      (globalThis as any).window = prevWin;
+    }
+  });
+
+  it('routes direct Backspace, Delete, text, AltGr, and clipboard paste events cleanly', () => {
+    const winListeners = new Map<string, Array<(e: any) => void>>();
+    const prevWin = (globalThis as any).window;
+    (globalThis as any).window = {
+      addEventListener: (ev: string, fn: (e: any) => void) => {
+        const list = winListeners.get(ev) ?? [];
+        list.push(fn);
+        winListeners.set(ev, list);
+      },
+      removeEventListener: vi.fn(),
+    };
+    const canvas = {
+      width: 800,
+      height: 600,
+      clientWidth: 800,
+      clientHeight: 600,
+      getBoundingClientRect: () => ({ width: 800, height: 600 }),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    } as unknown as HTMLCanvasElement;
+
+    try {
+      const input = new InputHost(canvas);
+      input.attach();
+      const mem = new WebAssembly.Memory({ initial: 1 });
+      const dv = new DataView(mem.buffer);
+      const pollAll = () => {
+        const out: Array<{ type: number; a: number; b: number; c: number }> = [];
+        while (input.pollNextEvent(mem, 0, 4, 8, 12)) {
+          out.push({
+            type: dv.getInt32(0, true),
+            a: dv.getInt32(4, true),
+            b: dv.getInt32(8, true),
+            c: dv.getInt32(12, true),
+          });
+        }
+        return out;
+      };
+
+      const fireKeyDown = (opts: Record<string, any>) => {
+        const ev = {
+          repeat: false,
+          ctrlKey: false,
+          metaKey: false,
+          altKey: false,
+          target: canvas,
+          preventDefault: vi.fn(),
+          getModifierState: () => false,
+          ...opts,
+        };
+        for (const fn of winListeners.get('keydown') ?? []) fn(ev);
+        return ev;
+      };
+
+      // Backspace -> SDL scancode 42, no WEB_EV_TEXT
+      fireKeyDown({ code: 'Backspace', key: 'Backspace' });
+      // Delete -> SDL scancode 76, no WEB_EV_TEXT
+      fireKeyDown({ code: 'Delete', key: 'Delete' });
+      // Printable Cyrillic key -> KEYDOWN + WEB_EV_TEXT
+      fireKeyDown({ code: 'KeyA', key: 'ф' });
+      // AltGr printable key -> KEYDOWN + WEB_EV_TEXT
+      fireKeyDown({
+        code: 'BracketRight',
+        key: '@',
+        altKey: true,
+        ctrlKey: true,
+        getModifierState: (m: string) => m === 'AltGraph',
+      });
+      // Ctrl+V must NOT call preventDefault so native paste event fires
+      const ctrlV = fireKeyDown({ code: 'KeyV', key: 'v', ctrlKey: true });
+      expect(ctrlV.preventDefault).not.toHaveBeenCalled();
+
+      // Paste event sends text into WEB_EV_TEXT queue
+      const pasteEv = {
+        target: canvas,
+        clipboardData: { getData: () => 'Nick\n123' },
+        preventDefault: vi.fn(),
+      };
+      for (const fn of winListeners.get('paste') ?? []) fn(pasteEv);
+      expect(pasteEv.preventDefault).toHaveBeenCalledTimes(1);
+
+      const events = pollAll();
+      expect(events[0]).toEqual({ type: WEB_EV_KEYDOWN, a: 42, b: 0, c: 0 });
+      expect(events[1]).toEqual({ type: WEB_EV_KEYDOWN, a: 76, b: 0, c: 0 });
+      expect(events[2]).toEqual({ type: WEB_EV_KEYDOWN, a: 4, b: 0, c: 0 });
+      expect(events[3]).toEqual({ type: WEB_EV_TEXT, a: 'ф'.codePointAt(0)!, b: 0, c: 0 });
+      expect(events[4]).toEqual({ type: WEB_EV_KEYDOWN, a: 48, b: 0, c: 0 });
+      expect(events[5]).toEqual({ type: WEB_EV_TEXT, a: '@'.codePointAt(0)!, b: 0, c: 0 });
+      const pastedChars = events.slice(6).map((e) => {
+        expect(e.type).toBe(WEB_EV_TEXT);
+        return String.fromCodePoint(e.a);
+      }).join('');
+      expect(pastedChars).toBe('Nick 123');
+
       input.detach();
     } finally {
       (globalThis as any).window = prevWin;
@@ -327,4 +428,217 @@ describe('InputHost Viewport Resize Synchronization', () => {
       (globalThis as any).ResizeObserver = prevRO;
     }
   });
+});
+
+describe('InputHost Mobile Viewport Scaling & Virtual Key (VK_*) Dispatch', () => {
+  it('scales narrow mobile viewports proportionally to >=640x480 in auto mode while preserving desktop 1:1', () => {
+    let rectW = 390;
+    let rectH = 780;
+    const prevWin = (globalThis as any).window;
+    const prevRO = (globalThis as any).ResizeObserver;
+    (globalThis as any).window = { addEventListener: vi.fn(), removeEventListener: vi.fn() };
+    (globalThis as any).ResizeObserver = undefined;
+
+    try {
+      const fakeCanvas = {
+        width: 0,
+        height: 0,
+        parentElement: { getBoundingClientRect: () => ({ width: rectW, height: rectH }) },
+        getBoundingClientRect: () => ({ width: rectW, height: rectH }),
+      } as unknown as HTMLCanvasElement;
+
+      const host = new InputHost(fakeCanvas);
+      host.setPixelScaleMode('auto');
+      // 390x780 portrait phone -> scaled proportionally to 640x1280 so 196px HUD stays compact & menus fit
+      expect(host.getCanvasSize()).toEqual({ width: 640, height: 1280 });
+
+      // 800x360 landscape phone -> scaled proportionally to 1067x480
+      rectW = 800;
+      rectH = 360;
+      host.syncCanvasResolution(false);
+      expect(host.getCanvasSize()).toEqual({ width: 1067, height: 480 });
+
+      // 1280x720 desktop -> exact 1:1
+      rectW = 1280;
+      rectH = 720;
+      host.syncCanvasResolution(false);
+      expect(host.getCanvasSize()).toEqual({ width: 1280, height: 720 });
+    } finally {
+      (globalThis as any).window = prevWin;
+      (globalThis as any).ResizeObserver = prevRO;
+    }
+  });
+
+  it('encodes touch VK_* virtual keys as WEB_EV_VKEY events matching Doom2DF VK_FIRSTKEY offsets', () => {
+    const canvas = {
+      width: 640,
+      height: 1280,
+      getBoundingClientRect: () => ({ width: 640, height: 1280 }),
+    } as unknown as HTMLCanvasElement;
+
+    const host = new InputHost(canvas);
+    const mem = new WebAssembly.Memory({ initial: 1 });
+    const dv = new DataView(mem.buffer);
+
+    host.sendSyntheticKey('VK_LEFT', true);
+    host.sendSyntheticKey('VK_FIRE', true);
+    host.sendSyntheticKey('VK_JUMP', true);
+    host.sendSyntheticKey('VK_OPEN', false);
+    host.sendSyntheticKey('VK_NEXT', true);
+
+    const expected: Array<[string, number]> = [
+      ['VK_LEFT', 1],
+      ['VK_FIRE', 1],
+      ['VK_JUMP', 1],
+      ['VK_OPEN', 0],
+      ['VK_NEXT', 1],
+    ];
+    for (const [k, state] of expected) {
+      expect(host.pollNextEvent(mem, 0, 4, 8, 12)).toBe(1);
+      expect(dv.getInt32(0, true)).toBe(WEB_EV_VKEY);
+      expect(dv.getInt32(4, true)).toBe(VIRTUAL_KEY_MAP[k]);
+      expect(dv.getInt32(8, true)).toBe(state);
+    }
+    expect(host.pollNextEvent(mem, 0, 4, 8, 12)).toBe(0);
+  });
+});
+
+describe('TouchGamepadOverlay Pointer & Layout Controls', () => {
+  it('dispatches VK_* D-pad slide, action buttons, and releases all on hide/blur', () => {
+    const makeEl = (tag: string) => {
+      const listeners = new Map<string, Array<(e: any) => void>>();
+      const classes = new Set<string>();
+      const dataset: Record<string, string> = {};
+      const el: any = {
+        tagName: tag.toUpperCase(),
+        dataset,
+        style: {},
+        children: [] as any[],
+        classList: {
+          add: (...c: string[]) => c.forEach((x) => classes.add(x)),
+          remove: (...c: string[]) => c.forEach((x) => classes.delete(x)),
+          toggle: (c: string, force?: boolean) => {
+            if (force === undefined) {
+              if (classes.has(c)) classes.delete(c);
+              else classes.add(c);
+            } else if (force) classes.add(c);
+            else classes.delete(c);
+          },
+          contains: (c: string) => classes.has(c),
+        },
+        addEventListener: (ev: string, fn: (e: any) => void) => {
+          const list = listeners.get(ev) ?? [];
+          list.push(fn);
+          listeners.set(ev, list);
+        },
+        dispatch: (ev: string, payload: any) => {
+          for (const fn of listeners.get(ev) ?? []) fn({ preventDefault: vi.fn(), ...payload });
+        },
+        setPointerCapture: vi.fn(),
+        getBoundingClientRect: () => ({ left: 0, top: 0, width: 100, height: 100 }),
+        querySelector: (sel: string): any => el._bySel?.[sel] ?? null,
+        querySelectorAll: (sel: string): any[] => el._allBySel?.[sel] ?? [],
+      };
+      return el;
+    };
+
+    const dpadCells = ['VK_UP', 'VK_LEFT', 'VK_RIGHT', 'VK_DOWN'].map((dir) => {
+      const c = makeEl('div');
+      c.dataset.dpadDir = dir;
+      return c;
+    });
+    const dpadEl = makeEl('div');
+    dpadEl._allBySel = { '.dpad-cell': dpadCells };
+
+    const btnDefs = [
+      ['Escape', '0'],
+      ['Enter', '0'],
+      ['VK_NEXT', '0'],
+      ['VK_OPEN', '0'],
+      ['VK_FIRE', '1'],
+      ['VK_JUMP', '0'],
+    ] as const;
+    const keyBtns = btnDefs.map(([k, p]) => {
+      const b = makeEl('button');
+      b.dataset.touchKey = k;
+      b.dataset.primary = p;
+      return b;
+    });
+    const kbdBtn = makeEl('button');
+    const container = makeEl('div');
+    container._bySel = { '#touch-dpad': dpadEl, '#touch-btn-kbd': kbdBtn };
+    container._allBySel = { '.touch-key-btn': keyBtns };
+    let capturedHtml = '';
+    Object.defineProperty(container, 'innerHTML', {
+      get: () => capturedHtml,
+      set: (v: string) => { capturedHtml = v; },
+    });
+
+    const prevWin = (globalThis as any).window;
+    const prevDoc = (globalThis as any).document;
+    const prevNavDesc = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+    const winListeners = new Map<string, Array<() => void>>();
+    (globalThis as any).window = {
+      matchMedia: () => ({ matches: true, addEventListener: vi.fn() }),
+      addEventListener: (ev: string, fn: () => void) => {
+        const list = winListeners.get(ev) ?? [];
+        list.push(fn);
+        winListeners.set(ev, list);
+      },
+    };
+    (globalThis as any).document = { hidden: false, addEventListener: vi.fn() };
+    Object.defineProperty(globalThis, 'navigator', {
+      value: { maxTouchPoints: 5 },
+      configurable: true,
+    });
+
+    try {
+      const events: Array<[string, boolean]> = [];
+      const toggleText = vi.fn();
+      const overlay = new TouchGamepadOverlay(container, 'auto', {
+        sendKey: (code, down) => events.push([code, down]),
+        toggleTextInput: toggleText,
+      });
+
+      // Utility strip sits top-left (clear of right-side HUD) & action buttons use VK_*
+      expect(capturedHtml).toContain('top-2 left-2');
+      expect(capturedHtml).toContain('data-touch-key="VK_FIRE"');
+      expect(capturedHtml).toContain('data-touch-key="VK_JUMP"');
+      expect(capturedHtml).toContain('data-touch-key="VK_OPEN"');
+      expect(capturedHtml).toContain('data-touch-key="VK_NEXT"');
+
+      // Hidden before engine starts, visible once running on touch device
+      expect(container.classList.contains('hidden')).toBe(true);
+      overlay.setEngineRunning(true);
+      expect(container.classList.contains('hidden')).toBe(false);
+
+      // Slide finger right then up-right on D-Pad (center is 50,50)
+      dpadEl.dispatch('pointerdown', { pointerId: 1, clientX: 90, clientY: 50 });
+      expect(events).toEqual([['VK_RIGHT', true]]);
+      dpadEl.dispatch('pointermove', { pointerId: 1, clientX: 90, clientY: 10 });
+      expect(events).toEqual([['VK_RIGHT', true], ['VK_UP', true]]);
+
+      // Press FIRE simultaneously with second finger
+      const fireBtn = keyBtns.find((b) => b.dataset.touchKey === 'VK_FIRE')!;
+      fireBtn.dispatch('pointerdown', { pointerId: 2 });
+      expect(events.at(-1)).toEqual(['VK_FIRE', true]);
+
+      // Opening drawer hides overlay and releases all held keys automatically
+      overlay.setDrawerOpen(true);
+      expect(container.classList.contains('hidden')).toBe(true);
+      const releaseTail = events.slice(-3);
+      expect(releaseTail).toContainEqual(['VK_RIGHT', false]);
+      expect(releaseTail).toContainEqual(['VK_UP', false]);
+      expect(releaseTail).toContainEqual(['VK_FIRE', false]);
+
+      // KEYB triggers text input callback
+      kbdBtn.dispatch('pointerdown', {});
+      expect(toggleText).toHaveBeenCalledTimes(1);
+    } finally {
+      (globalThis as any).window = prevWin;
+      (globalThis as any).document = prevDoc;
+      if (prevNavDesc) Object.defineProperty(globalThis, 'navigator', prevNavDesc);
+    }
+  });
+
 });

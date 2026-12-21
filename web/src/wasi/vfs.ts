@@ -85,11 +85,19 @@ export function normalizeVfsPath(p: string): string {
   return '/' + parts.join('/');
 }
 
+export function isDownloadedResourcePath(path: string): boolean {
+  const p = normalizeVfsPath(path).toLowerCase();
+  return p.startsWith('/maps/downloads/') || p.startsWith('/wads/downloads/');
+}
+
 export function shouldPersistPath(path: string): boolean {
   const p = normalizeVfsPath(path).toLowerCase();
   return (
     p === '/dfconfig.cfg' ||
     p.startsWith('/data/saves/') ||
+    p.startsWith('/data/cache/') ||
+    p.startsWith('/maps/downloads/') ||
+    p.startsWith('/wads/downloads/') ||
     p.startsWith('/screenshots/') ||
     p.startsWith('/logs/')
   );
@@ -126,8 +134,11 @@ export class WasiVfs {
       '/data',
       '/data/models',
       '/data/saves',
+      '/data/cache',
       '/wads',
+      '/wads/downloads',
       '/maps',
+      '/maps/downloads',
       '/maps/megawads',
       '/logs',
       '/screenshots',

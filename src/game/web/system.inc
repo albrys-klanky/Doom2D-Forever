@@ -33,6 +33,7 @@ const
   WEB_EV_JOY_BUTTON  = 8;
   WEB_EV_JOY_AXIS    = 9;
   WEB_EV_JOY_DEVICE  = 10;
+  WEB_EV_VKEY        = 11;
 
 procedure web_sys_init(); cdecl; external 'd2df_web' name 'sys_init';
 procedure web_sys_final(); cdecl; external 'd2df_web' name 'sys_final';
@@ -121,6 +122,19 @@ begin
   sch := AnsiChar(wchar2win(ch));
   if IsValid1251(Word(ch)) and IsPrintable1251(ch) then
     CharPress(sch);
+end;
+
+procedure HandleWebVKey (vkeyOffset: Integer; down: Boolean);
+var
+  key: Integer;
+begin
+  if (vkeyOffset < 0) or (vkeyOffset >= e_MaxVirtKeys) then
+    Exit;
+  key := VK_FIRSTKEY + vkeyOffset;
+  if g_dbg_input then
+    e_LogWritefln('Web Input: vkey press=%s, vkey=%s', [down, key]);
+  e_KeyUpDown(key, down);
+  g_Console_ProcessBind(key, down);
 end;
 
 procedure HandleWebJoyButton (joyId, btn, down: Integer);
@@ -227,6 +241,7 @@ begin
       WEB_EV_JOY_DEVICE:
         if (a >= 0) and (a < e_MaxJoys) then
           e_JoystickAvailable[a] := (b <> 0);
+      WEB_EV_VKEY: HandleWebVKey(a, b <> 0);
     end;
   end;
 
@@ -319,7 +334,7 @@ begin
     w := Max(320, w);
     h := Max(200, h);
     web_sys_set_mode(w, h, Ord(fullscreen));
-    web_sys_set_title(PChar(GAME_NAME + ' (WebAssembly)'));
+    web_sys_set_title(PChar('Web ' + GAME_NAME));
 
     gFullScreen := fullscreen;
     gRC_FullScreen := fullscreen;

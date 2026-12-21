@@ -7940,6 +7940,13 @@ begin
                end;
           end;
           g_Language_Set(gLanguage);
+          if not gParsingBinds then
+          begin
+{$IFNDEF HEADLESS}
+            g_Menu_Reset();
+{$ENDIF}
+            g_Console_WriteGameConfig();
+          end;
         end
         else
         begin

@@ -18,6 +18,14 @@
  *       verifies AutoProxyPool opens `open_proxy` for `dfms.doom2d.org:25665`,
  *       completes a real ENet handshake, and parses `got 1 server(s)` from
  *       the master server (plus confirms no master-server error crash).
+ *   U6: Branding, repo link, scale tooltips, direct text input & Backspace in
+ *       UI edit fields & console, and /dfconfig.cfg client-side persistence.
+ *   U7: Header RU-EN language switch, clean Menu -> Exit (no hang), and reload
+ *       persistence (skips FirstLanguageMenu, preserves player name & lang).
+ *   U8: Reset All Saved Data ("First Launch") wipes IndexedDB & localStorage
+ *       and returns the game to FirstLanguageMenu.
+ *   U9: Mobile portrait viewport (390x844), responsive layout geometry, and
+ *       real touch controls (D-pad + FIRE/JUMP/WEAP/USE via VK_*).
  */
 
 import assert from 'node:assert/strict';
@@ -620,10 +628,12 @@ class UxBrowser {
 
   async pressKey(key, code, windowsVirtualKeyCode, holdMs = 80) {
     await this.closeDrawer();
+    const printable = key.length === 1;
     await this.cdp('Input.dispatchKeyEvent', {
       type: 'keyDown',
       key,
       code,
+      ...(printable ? { text: key, unmodifiedText: key } : {}),
       windowsVirtualKeyCode,
       nativeVirtualKeyCode: windowsVirtualKeyCode,
     });
@@ -636,6 +646,87 @@ class UxBrowser {
       nativeVirtualKeyCode: windowsVirtualKeyCode,
     });
     await sleep(160);
+  }
+
+  async typeDirectText(str) {
+    for (const ch of str) {
+      let code = 'Space';
+      let vk = 32;
+      if (ch >= 'a' && ch <= 'z') {
+        code = `Key${ch.toUpperCase()}`;
+        vk = ch.toUpperCase().charCodeAt(0);
+      } else if (ch >= 'A' && ch <= 'Z') {
+        code = `Key${ch}`;
+        vk = ch.charCodeAt(0);
+      } else if (ch >= '0' && ch <= '9') {
+        code = `Digit${ch}`;
+        vk = ch.charCodeAt(0);
+      } else if (ch === '_') {
+        code = 'Minus';
+        vk = 189;
+      } else if (ch === '.') {
+        code = 'Period';
+        vk = 190;
+      }
+      await this.pressKey(ch, code, vk, 45);
+    }
+  }
+
+  async touchElement(selector, holdMs = 90, verifyActive = false) {
+    const rect = await this.eval(`(() => {
+      const el = document.querySelector(${JSON.stringify(selector)});
+      if (!el) return null;
+      const r = el.getBoundingClientRect();
+      return { x: r.left + r.width / 2, y: r.top + r.height / 2, w: r.width, h: r.height };
+    })()`);
+    assert.ok(rect && rect.w > 0 && rect.h > 0, `[${this.name}] Touch target not visible: ${selector}`);
+    const pt = { x: Math.round(rect.x), y: Math.round(rect.y), radiusX: 12, radiusY: 12, id: 1 };
+    await this.cdp('Input.dispatchTouchEvent', {
+      type: 'touchStart',
+      touchPoints: [pt],
+    });
+    await sleep(Math.min(holdMs, 80));
+    let midClass = '';
+    if (verifyActive) {
+      midClass = await this.eval(`document.querySelector(${JSON.stringify(selector)})?.className || ""`);
+    }
+    if (holdMs > 80) await sleep(holdMs - 80);
+    await this.cdp('Input.dispatchTouchEvent', {
+      type: 'touchEnd',
+      touchPoints: [],
+    });
+    await sleep(160);
+    return midClass;
+  }
+
+  async readIdbUserFiles() {
+    return await this.eval(`new Promise((resolve, reject) => {
+      const req = indexedDB.open('d2df_web_v1', 1);
+      req.onupgradeneeded = () => {
+        const db = req.result;
+        if (!db.objectStoreNames.contains('assets')) db.createObjectStore('assets', { keyPath: 'path' });
+        if (!db.objectStoreNames.contains('userdata')) db.createObjectStore('userdata', { keyPath: 'path' });
+      };
+      req.onerror = () => reject(req.error);
+      req.onsuccess = () => {
+        const db = req.result;
+        const tx = db.transaction('userdata', 'readonly');
+        const getAll = tx.objectStore('userdata').getAll();
+        getAll.onerror = () => reject(getAll.error);
+        getAll.onsuccess = () => {
+          const out = {};
+          for (const rec of getAll.result || []) {
+            const bytes = rec.bytes instanceof Uint8Array ? rec.bytes : new Uint8Array(rec.bytes);
+            let text = '';
+            for (let i = 0; i < Math.min(bytes.length, 32768); i++) {
+              text += String.fromCharCode(bytes[i]);
+            }
+            out[rec.path] = { len: bytes.length, text };
+          }
+          resolve(out);
+        };
+      };
+    })`);
   }
 
   async openControlsLog() {
@@ -702,9 +793,9 @@ class UxBrowser {
     return { width: img.width, height: img.height, nonBlackFrac: nonBlack / total, data: rgb };
   }
 
-  async bootEngineToMainMenu() {
+  async waitForPlayReady() {
     await this.eval(`(() => {
-      const deadline = Date.now() + 20000;
+      const deadline = Date.now() + 25000;
       return new Promise((resolve, reject) => {
         const tick = () => {
           const btn = document.querySelector('#btn-play');
@@ -715,6 +806,10 @@ class UxBrowser {
         tick();
       });
     })()`);
+  }
+
+  async bootEngineToMainMenu() {
+    await this.waitForPlayReady();
     await this.click('#btn-play');
     await this.waitForLog(
       (t) => t.includes('Entering the main loop'),
@@ -984,7 +1079,410 @@ async function main() {
       await b4.close();
     }
 
-    console.log('[UX-E2E] ALL CHECKS PASSED (U1, U2, U3, U4, U5)');
+    // ------------------------------------------------------------------
+    // U6, U7, U8: Rebrand + direct text/Backspace + persistence + Clean Exit + Reset
+    // ------------------------------------------------------------------
+    const b5 = new UxBrowser(
+      'UX-PERSIST',
+      chromeBin,
+      fs.mkdtempSync(path.join(os.tmpdir(), 'd2df-ux-persist-'))
+    );
+    try {
+      await b5.launch(baseUrl);
+      await b5.waitForPlayReady();
+
+      // U6.1: Verify branding, repo link & scale switch tooltips
+      const uiMeta = await b5.eval(`(() => {
+        const link = document.querySelector('#repo-brand-link');
+        const scales = Array.from(document.querySelectorAll('.scale-btn')).map((el) => ({
+          scale: el.getAttribute('data-scale'),
+          title: el.getAttribute('title') || '',
+        }));
+        return {
+          docTitle: document.title,
+          href: link?.getAttribute('href') || '',
+          target: link?.getAttribute('target') || '',
+          brandText: link?.textContent?.replace(/\s+/g, ' ').trim() || '',
+          scales,
+        };
+      })()`);
+      assert.ok(uiMeta.docTitle.includes('Web Doom 2D Forever'), `[U6] Title mismatch: ${uiMeta.docTitle}`);
+      assert.equal(uiMeta.href, 'https://github.com/albrys-klanky/Web-Doom2D-Forever');
+      assert.equal(uiMeta.target, '_blank');
+      assert.ok(uiMeta.brandText.toUpperCase().includes('WEB DOOM 2D FOREVER'), `[U6] Brand text mismatch: ${uiMeta.brandText}`);
+      assert.equal(uiMeta.scales.length, 3);
+      for (const s of uiMeta.scales) {
+        assert.ok(s.title.length >= 10, `[U6] Scale button ${s.scale} missing tooltip`);
+      }
+
+      // Boot engine -> FirstLanguageMenu -> English -> MainMenu
+      await b5.bootEngineToMainMenu();
+      await b5.selectEnglishFromFirstLanguageMenu();
+
+      // Scale switcher sanity (1X -> 2X -> AUTO)
+      await b5.click('.scale-btn[data-scale="1x"]');
+      await sleep(120);
+      await b5.click('.scale-btn[data-scale="2x"]');
+      await sleep(120);
+      await b5.click('.scale-btn[data-scale="auto"]');
+      await sleep(120);
+
+      // U6.2: Options -> Players -> Player 1 -> Name direct edit + Backspace (no popup)
+      await b5.pressKey('ArrowDown', 'ArrowDown', 40); // Multiplayer
+      await b5.pressKey('ArrowDown', 'ArrowDown', 40); // Load Game
+      await b5.pressKey('ArrowDown', 'ArrowDown', 40); // Options
+      await b5.pressKey('Enter', 'Enter', 13);
+      await b5.pressKey('ArrowDown', 'ArrowDown', 40); // Sound
+      await b5.pressKey('ArrowDown', 'ArrowDown', 40); // Game
+      await b5.pressKey('ArrowDown', 'ArrowDown', 40); // Controls
+      await b5.pressKey('ArrowDown', 'ArrowDown', 40); // Players
+      await b5.pressKey('Enter', 'Enter', 13);
+      await b5.pressKey('Enter', 'Enter', 13); // Player 1
+      await b5.pressKey('Enter', 'Enter', 13); // Activate edP1Name
+
+      const popupHidden = await b5.eval(`document.querySelector('#mobile-input-wrap')?.classList.contains('hidden')`);
+      assert.equal(popupHidden, true, '[U6] #mobile-input-wrap should stay hidden for desktop direct typing');
+
+      // Delete default "Player" with Backspace and type "Ace"
+      for (let i = 0; i < 6; i++) {
+        await b5.pressKey('Backspace', 'Backspace', 8, 40);
+      }
+      await b5.typeDirectText('Ace');
+      await b5.pressKey('Enter', 'Enter', 13); // Commit edP1Name & trigger ProcApplyOptionsCB
+      await b5.pressKey('Escape', 'Escape', 27); // Players menu
+      await b5.pressKey('Escape', 'Escape', 27); // Options menu
+      await b5.pressKey('Escape', 'Escape', 27); // MainMenu
+
+      // Wait for persisted /dfconfig.cfg from edP1Name direct UI edit ("Ace")
+      let filesAfterEdit = {};
+      const cfgDeadline = Date.now() + 10000;
+      while (Date.now() < cfgDeadline) {
+        filesAfterEdit = await b5.readIdbUserFiles();
+        if (filesAfterEdit['/dfconfig.cfg']?.text.includes('Ace')) break;
+        await sleep(200);
+      }
+      assert.ok(
+        filesAfterEdit['/dfconfig.cfg']?.text.includes('Ace'),
+        `[U6] /dfconfig.cfg missing edited player name Ace: ${JSON.stringify(filesAfterEdit['/dfconfig.cfg'])}`
+      );
+
+      // U6.3: Direct console typing + Backspace -> updates p1_name to "AceConsole"
+      await b5.pressKey('`', 'Backquote', 192);
+      await b5.typeDirectText('p1_name AceX');
+      await b5.pressKey('Backspace', 'Backspace', 8, 40);
+      await b5.typeDirectText('Console');
+      await b5.pressKey('Enter', 'Enter', 13);
+      await b5.typeDirectText('writeconfig dfconfig.cfg');
+      await b5.pressKey('Enter', 'Enter', 13);
+      await b5.pressKey('`', 'Backquote', 192);
+
+      let filesAfterCon = {};
+      const conCfgDeadline = Date.now() + 10000;
+      while (Date.now() < conCfgDeadline) {
+        filesAfterCon = await b5.readIdbUserFiles();
+        if (filesAfterCon['/dfconfig.cfg']?.text.includes('AceConsole')) break;
+        await sleep(200);
+      }
+      assert.ok(
+        filesAfterCon['/dfconfig.cfg']?.text.includes('AceConsole'),
+        `[U6] Console typing+Backspace did not persist AceConsole: ${JSON.stringify(filesAfterCon['/dfconfig.cfg'])}`
+      );
+      console.log('[U6] PASS: Brand link, tooltips, direct UI/console Backspace+typing & dfconfig persistence');
+
+      // U7.1: Live header RU -> EN toggle updates engine & config
+      await b5.click('.lang-btn[data-lang="Russian"]');
+      await sleep(500);
+      let filesRu = await b5.readIdbUserFiles();
+      const ruDeadline = Date.now() + 6000;
+      while (Date.now() < ruDeadline && !filesRu['/dfconfig.cfg']?.text.includes('Russian')) {
+        await sleep(200);
+        filesRu = await b5.readIdbUserFiles();
+      }
+      assert.ok(
+        filesRu['/dfconfig.cfg']?.text.includes('Russian'),
+        '[U7] Clicking RU header button did not persist g_language Russian'
+      );
+      await b5.click('.lang-btn[data-lang="English"]');
+      await sleep(500);
+      const enDeadline = Date.now() + 6000;
+      let filesEn = await b5.readIdbUserFiles();
+      while (Date.now() < enDeadline && !filesEn['/dfconfig.cfg']?.text.includes('English')) {
+        await sleep(200);
+        filesEn = await b5.readIdbUserFiles();
+      }
+      assert.ok(
+        filesEn['/dfconfig.cfg']?.text.includes('English'),
+        '[U7] Clicking EN header button did not persist g_language English'
+      );
+
+      // U7.2: Clean Menu -> Exit -> Yes (no hang, returns to SESSION ENDED)
+      for (let i = 0; i < 5; i++) {
+        await b5.pressKey('ArrowDown', 'ArrowDown', 40);
+      }
+      await b5.pressKey('Enter', 'Enter', 13); // ExitMenu
+      await sleep(300);
+      await b5.pressKey('Enter', 'Enter', 13); // Yes
+
+      const exitDeadline = Date.now() + 8000;
+      let exitTitle = '';
+      let exitOverlayHidden = true;
+      while (Date.now() < exitDeadline) {
+        const st = await b5.eval(`({
+          title: document.querySelector('#overlay-title')?.textContent || '',
+          hidden: document.querySelector('#launch-overlay')?.classList.contains('hidden') ?? true,
+        })`);
+        exitTitle = st.title;
+        exitOverlayHidden = st.hidden;
+        if (!exitOverlayHidden && exitTitle === 'SESSION ENDED') break;
+        await sleep(150);
+      }
+      assert.equal(exitOverlayHidden, false, '[U7] Launch overlay did not reappear after Menu -> Exit');
+      assert.equal(exitTitle, 'SESSION ENDED', `[U7] Expected SESSION ENDED after Exit, got ${exitTitle}`);
+
+      // U7.3: Reload page -> persisted language & dfconfig skip FirstLanguageMenu
+      await b5.cdp('Page.reload', { ignoreCache: false });
+      await sleep(600);
+      const persistedLsLang = await b5.eval(`localStorage.getItem('d2df_lang')`);
+      assert.equal(persistedLsLang, 'English', '[U7] d2df_lang lost across reload');
+      const reloadedFiles = await b5.readIdbUserFiles();
+      assert.ok(
+        reloadedFiles['/dfconfig.cfg']?.text.includes('AceConsole'),
+        '[U7] /dfconfig.cfg player name AceConsole lost across reload'
+      );
+
+      await b5.bootEngineToMainMenu();
+      await sleep(500);
+      // Since config exists, FirstLanguageMenu is skipped -> Title Screen: Enter (MainMenu) -> Enter (New Game) -> Enter (1P)
+      await b5.pressKey('Enter', 'Enter', 13);
+      await b5.pressKey('Enter', 'Enter', 13);
+      await b5.pressKey('Enter', 'Enter', 13);
+      const relaunch1p = await b5.waitForLog(
+        (t) => t.includes('Starting singleplayer game...') || t.includes('ERROR: megawad'),
+        15000,
+        'relaunch direct 1P without FirstLanguageMenu'
+      );
+      assert.ok(
+        relaunch1p.includes('Starting singleplayer game...'),
+        '[U7] Relaunch did not skip FirstLanguageMenu with persisted dfconfig'
+      );
+      console.log('[U7] PASS: RU-EN switch, clean Menu Exit without hang, and full reload persistence');
+
+      // U8: Reset All Saved Data ("First Launch") wipes IndexedDB & localStorage cleanly
+      await b5.eval(`document.querySelector('button[data-drawer="saves"]')?.click()`);
+      await sleep(150);
+      await b5.click('#btn-reset-all-data');
+      await sleep(100);
+      await b5.click('#btn-confirm-reset-all');
+
+      const resetDeadline = Date.now() + 8000;
+      let afterReset = { files: { '/dfconfig.cfg': {} }, lsKeys: ['x'] };
+      while (Date.now() < resetDeadline) {
+        const filesNow = await b5.readIdbUserFiles();
+        const lsKeys = await b5.eval(`Object.keys(localStorage).filter((k) => k.startsWith('d2df_'))`);
+        afterReset = { files: filesNow, lsKeys };
+        if (Object.keys(filesNow).length === 0 && lsKeys.length === 0) break;
+        await sleep(150);
+      }
+      assert.equal(Object.keys(afterReset.files).length, 0, '[U8] Reset All Saved Data did not clear userdata store');
+      assert.equal(afterReset.lsKeys.length, 0, `[U8] d2df_* localStorage keys remained: ${afterReset.lsKeys.join(', ')}`);
+
+      // Reload after full reset -> FirstLanguageMenu is shown again
+      await b5.cdp('Page.reload', { ignoreCache: false });
+      await sleep(600);
+      await b5.bootEngineToMainMenu();
+      await b5.selectEnglishFromFirstLanguageMenu();
+      await b5.pressKey('Enter', 'Enter', 13);
+      await b5.pressKey('Enter', 'Enter', 13);
+      const reset1p = await b5.waitForLog(
+        (t) => t.includes('Starting singleplayer game...'),
+        15000,
+        'first-launch menu after reset'
+      );
+      assert.ok(reset1p.includes('Starting singleplayer game...'), '[U8] FirstLanguageMenu flow failed after reset');
+      assert.equal(b5.exceptions.length, 0, `[U6-U8] Uncaught exceptions: ${b5.exceptions.join('; ')}`);
+      console.log('[U8] PASS: Reset All Saved Data restores clean first-launch state');
+    } finally {
+      await b5.close();
+    }
+
+    // ------------------------------------------------------------------
+    // U9: Mobile Portrait Layout, Real Touch Controls (VK_*), & Stereo Center Audio
+    // ------------------------------------------------------------------
+    const b6 = new UxBrowser(
+      'UX-MOBILE',
+      chromeBin,
+      fs.mkdtempSync(path.join(os.tmpdir(), 'd2df-ux-mobile-'))
+    );
+    try {
+      await b6.launch(baseUrl);
+      await b6.cdp('Emulation.setDeviceMetricsOverride', {
+        width: 390,
+        height: 844,
+        deviceScaleFactor: 2,
+        mobile: true,
+      });
+      await b6.cdp('Emulation.setTouchEmulationEnabled', {
+        enabled: true,
+        maxTouchPoints: 5,
+      });
+      await b6.waitForPlayReady();
+      await sleep(200);
+
+      // Verify pre-launch mobile portrait layout does not overflow horizontally
+      const preMob = await b6.eval(`(() => {
+        const play = document.querySelector('#btn-play')?.getBoundingClientRect();
+        const link = document.querySelector('#repo-brand-link')?.getBoundingClientRect();
+        return {
+          scrollWidth: document.documentElement.scrollWidth,
+          innerWidth: window.innerWidth,
+          playVisible: Boolean(play && play.width > 0 && play.bottom <= window.innerHeight && play.top >= 0),
+          linkVisible: Boolean(link && link.width > 0 && link.right <= window.innerWidth),
+        };
+      })()`);
+      assert.ok(
+        preMob.scrollWidth <= 390,
+        `[U9] Mobile portrait header/layout overflows horizontally: scrollWidth=${preMob.scrollWidth}`
+      );
+      assert.equal(preMob.playVisible, true, '[U9] Play button clipped outside mobile portrait viewport');
+      assert.equal(preMob.linkVisible, true, '[U9] Header brand link overflows mobile portrait viewport');
+
+      // Start via real touch tap on #btn-play
+      await b6.touchElement('#btn-play');
+      await b6.waitForLog((t) => t.includes('Entering the main loop'), 60000, 'mobile main loop');
+      await sleep(700);
+
+      // Assert touch overlay is visible and HUD / controls fit without clashing
+      const mobLayout = await b6.eval(`(() => {
+        const canvas = document.querySelector('#d2df-canvas');
+        const overlay = document.querySelector('#touch-overlay');
+        const util = document.querySelector('#touch-utility-bar')?.getBoundingClientRect();
+        const dpad = document.querySelector('#touch-dpad')?.getBoundingClientRect();
+        const act = document.querySelector('#touch-action-cluster')?.getBoundingClientRect();
+        return {
+          scrollWidth: document.documentElement.scrollWidth,
+          cw: canvas?.width || 0,
+          ch: canvas?.height || 0,
+          touchHidden: overlay?.classList.contains('hidden') ?? true,
+          utilRight: util?.right || 999,
+          utilTop: util?.top ?? -1,
+          dpadRight: dpad?.right || 999,
+          actLeft: act?.left || 0,
+          actRight: act?.right || 999,
+          actBottom: act?.bottom || 999,
+        };
+      })()`);
+      assert.equal(mobLayout.touchHidden, false, '[U9] #touch-overlay should be visible on mobile touch device');
+      assert.ok(mobLayout.scrollWidth <= 390, `[U9] Running mobile layout overflow: ${mobLayout.scrollWidth}`);
+      assert.ok(
+        mobLayout.cw >= 640,
+        `[U9] Expected logical canvas width >= 640 on mobile so HUD does not dominate screen, got ${mobLayout.cw}x${mobLayout.ch}`
+      );
+      assert.ok(
+        mobLayout.utilRight <= 230,
+        `[U9] Utility bar (${mobLayout.utilRight}) overlaps right-hand HUD area`
+      );
+      assert.ok(
+        mobLayout.dpadRight < mobLayout.actLeft,
+        `[U9] D-Pad (${mobLayout.dpadRight}) overlaps action cluster (${mobLayout.actLeft})`
+      );
+      assert.ok(mobLayout.actRight <= 390 && mobLayout.actBottom <= 844, '[U9] Touch controls exceed viewport bounds');
+
+      // Navigate FirstLanguageMenu -> English -> MainMenu -> New Game -> 1P using ONLY real touch inputs
+      const downCls = await b6.touchElement('[data-dpad-dir="VK_DOWN"]', 110, true);
+      assert.ok(downCls.includes('bg-[#e8482b]/65'), `[U9] D-Pad VK_DOWN did not activate visually: ${downCls}`);
+      await b6.touchElement('[data-touch-key="VK_FIRE"]');
+      await sleep(700);
+      const mobCfg = await b6.readIdbUserFiles();
+      assert.ok(
+        mobCfg['/dfconfig.cfg']?.text?.includes('g_language English'),
+        `[U9] Touch D-Pad VK_DOWN + VK_FIRE did not select English in FirstLanguageMenu (${mobCfg['/dfconfig.cfg']?.text?.slice(0, 200)})`
+      );
+
+      await b6.touchElement('[data-touch-key="VK_FIRE"]'); // New Game
+      await sleep(350);
+      await b6.touchElement('[data-touch-key="VK_FIRE"]'); // 1 Player
+
+      const mob1pLogs = await b6.waitForLog(
+        (t) => t.includes('Starting singleplayer game...') || t.includes('ERROR: megawad'),
+        15000,
+        'mobile 1P launch via real touch controls'
+      );
+      assert.ok(mob1pLogs.includes('Starting singleplayer game...'), '[U9] Touch controls failed to launch 1P game');
+      await sleep(1100);
+
+      const mobFrame1 = await b6.captureCanvasStats();
+      assert.ok(mobFrame1.nonBlackFrac > 0.15, `[U9] Mobile 1P canvas too dark (${mobFrame1.nonBlackFrac})`);
+
+      // Drive live player movement (Left + Right), jump, attack, weapon switch, & activate via real touch controls
+      const leftCls = await b6.touchElement('[data-dpad-dir="VK_LEFT"]', 650, true);
+      assert.ok(leftCls.includes('bg-[#e8482b]/65'), `[U9] D-Pad VK_LEFT did not activate visually: ${leftCls}`);
+      const mobFrameLeft = await b6.captureCanvasStats();
+
+      await b6.touchElement('[data-dpad-dir="VK_RIGHT"]', 650);
+      await b6.touchElement('[data-touch-key="VK_JUMP"]', 220);
+      const fireCls = await b6.touchElement('[data-touch-key="VK_FIRE"]', 220, true);
+      assert.ok(fireCls.includes('bg-[#e8482b]/65'), `[U9] VK_FIRE did not activate visually: ${fireCls}`);
+      await b6.touchElement('[data-touch-key="VK_NEXT"]', 90);
+      await b6.touchElement('[data-touch-key="VK_OPEN"]', 90);
+      const mobFrame2 = await b6.captureCanvasStats();
+
+      const diffLeft = diffRatio(mobFrame1.data, mobFrameLeft.data);
+      const diffAfter = diffRatio(mobFrame1.data, mobFrame2.data);
+      const diffMid = diffRatio(mobFrameLeft.data, mobFrame2.data);
+      const maxPlayDiff = Math.max(diffLeft, diffAfter, diffMid);
+      assert.ok(
+        maxPlayDiff > 0.002,
+        `[U9] Gameplay frame did not change after real touch D-pad/Jump/Fire inputs (left=${diffLeft.toFixed(4)}, after=${diffAfter.toFixed(4)}, mid=${diffMid.toFixed(4)})`
+      );
+
+      // Verify top-left ESC utility button opens in-game pause menu cleanly
+      await b6.touchElement('[data-touch-key="Escape"]', 100);
+      await sleep(300);
+      const mobEscFrame = await b6.captureCanvasStats();
+      const diffEsc = diffRatio(mobFrame2.data, mobEscFrame.data);
+      assert.ok(diffEsc > 0.02, `[U9] Touch ESC button did not open pause menu (diff=${diffEsc.toFixed(4)})`);
+
+      // Verify KEYB button opens mobile text input bar and allows typing + closing
+      await b6.touchElement('#touch-btn-kbd', 90);
+      await sleep(120);
+      const kbdOpen = await b6.eval(`!document.querySelector("#mobile-input-wrap")?.classList.contains("hidden")`);
+      assert.equal(kbdOpen, true, '[U9] Touch KEYB button did not open mobile input bar');
+      await b6.touchElement('#mobile-text-close', 90);
+      await sleep(100);
+
+      // Verify mobile landscape layout (844x390) also scales >= 640x480 cleanly without overlap
+      await b6.cdp('Emulation.setDeviceMetricsOverride', {
+        width: 844,
+        height: 390,
+        deviceScaleFactor: 2,
+        mobile: true,
+      });
+      await sleep(300);
+      const landLayout = await b6.eval(`(() => {
+        const canvas = document.querySelector('#d2df-canvas');
+        const dpad = document.querySelector('#touch-dpad')?.getBoundingClientRect();
+        const act = document.querySelector('#touch-action-cluster')?.getBoundingClientRect();
+        return {
+          scrollWidth: document.documentElement.scrollWidth,
+          cw: canvas?.width || 0,
+          ch: canvas?.height || 0,
+          dpadRight: dpad?.right || 999,
+          actLeft: act?.left || 0,
+        };
+      })()`);
+      assert.ok(landLayout.scrollWidth <= 844, `[U9] Mobile landscape overflow: ${landLayout.scrollWidth}`);
+      assert.ok(landLayout.cw >= 640 && landLayout.ch >= 480, `[U9] Mobile landscape canvas too small: ${landLayout.cw}x${landLayout.ch}`);
+      assert.ok(landLayout.dpadRight < landLayout.actLeft, `[U9] Landscape D-Pad overlaps action cluster`);
+
+      assert.equal(b6.exceptions.length, 0, `[U9] Uncaught exceptions: ${b6.exceptions.join('; ')}`);
+      console.log(
+        `[U9] PASS: Mobile portrait (${mobLayout.cw}x${mobLayout.ch}) & landscape (${landLayout.cw}x${landLayout.ch}), touch gameplay (diff=${maxPlayDiff.toFixed(4)}, esc=${diffEsc.toFixed(4)})`
+      );
+    } finally {
+      await b6.close();
+    }
+
+    console.log('[UX-E2E] ALL CHECKS PASSED (U1, U2, U3, U4, U5, U6, U7, U8, U9)');
   } finally {
     await mockBridge.close();
     await mockMaster.close();
