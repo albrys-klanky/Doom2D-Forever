@@ -62,7 +62,14 @@ function findPlaywrightCachedChrome() {
     if (!fs.existsSync(root)) continue;
     let entries = [];
     try {
-      entries = fs.readdirSync(root).sort().reverse();
+      const revNum = (name) => {
+        const m = name.match(/-(\d+)$/);
+        return m ? Number(m[1]) : -1;
+      };
+      entries = fs.readdirSync(root).sort((a, b) => {
+        const diff = revNum(b) - revNum(a);
+        return diff !== 0 ? diff : b.localeCompare(a);
+      });
     } catch {
       continue;
     }
