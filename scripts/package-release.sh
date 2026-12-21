@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Packages the deterministic Doom 2D Forever Web release archive:
+# Packages the deterministic Web-Doom2D-Forever release archive:
 #   - Static web assets (web/dist: HTML, JS, CSS, Service Worker, Doom2DF.wasm, DF-Assets)
 #   - Compiled d2df-bridge proxy binary (WebSocket/WebTransport <-> UDP)
 #   - Deployment configs (Caddyfile, docker-compose.yml, systemd unit, signaling-server.mjs)
@@ -25,7 +25,7 @@ if [[ ! -x "${BRIDGE_BIN}" ]]; then
   exit 1
 fi
 
-PKG_NAME="doom2d-forever-web-${VERSION}-${ARCH}"
+PKG_NAME="web-doom2d-forever-${VERSION}-${ARCH}"
 STAGE_DIR="$(mktemp -d)"
 trap 'rm -rf "${STAGE_DIR}"' EXIT
 
