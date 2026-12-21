@@ -71,7 +71,7 @@ class Doom2DFApp {
   private netRefreshTimer = 0;
 
   private langExplicit = localStorage.getItem('d2df_lang') !== null;
-  private lang: GameLang = (localStorage.getItem('d2df_lang') as GameLang) || 'Russian';
+  private lang: GameLang = (localStorage.getItem('d2df_lang') as GameLang) || 'English';
   private pixelScale: PixelScale = (localStorage.getItem('d2df_scale') as PixelScale) || 'auto';
   private touchMode: TouchMode = (localStorage.getItem('d2df_touch') as TouchMode) || 'auto';
   private volume = Number(localStorage.getItem('d2df_vol') ?? '0.85');
@@ -1072,7 +1072,7 @@ class Doom2DFApp {
       await this.runtime.stop();
     }
     await clearAllSavedData({ includeAssetsCache: false, vfs: this.runtime.getVfs() });
-    this.lang = 'Russian';
+    this.lang = 'English';
     this.langExplicit = false;
     this.pixelScale = 'auto';
     this.touchMode = 'auto';
