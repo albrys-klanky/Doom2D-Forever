@@ -221,9 +221,13 @@ class BrowserPeer {
       'about:blank',
     ];
     this.proc = spawn(this.chromeBin, args, { stdio: ['ignore', 'pipe', 'pipe'] });
+    let chromeStderr = '';
+    this.proc.stderr?.on('data', (chunk) => {
+      if (chromeStderr.length < 4000) chromeStderr += String(chunk);
+    });
 
     let pageTarget = null;
-    const deadline = Date.now() + 15000;
+    const deadline = Date.now() + 45000;
     while (Date.now() < deadline) {
       try {
         const res = await fetch(`http://127.0.0.1:${cdpPort}/json/list`);
@@ -235,7 +239,10 @@ class BrowserPeer {
       } catch { /* retry */ }
       await sleep(100);
     }
-    if (!pageTarget) throw new Error(`[${this.name}] Timed out waiting for CDP`);
+    if (!pageTarget) {
+      const detail = chromeStderr.trim() ? `: ${chromeStderr.trim().slice(-600)}` : '';
+      throw new Error(`[${this.name}] Timed out waiting for CDP${detail}`);
+    }
 
     this.ws = new WebSocket(pageTarget.webSocketDebuggerUrl);
     await new Promise((resolve, reject) => {
@@ -388,10 +395,21 @@ async function main() {
         15000,
         'WebGL2 canvas sized'
       );
-      await sleep(1000);
-      const spNonBlack = await host.measureCanvasNonBlackPct();
-      const spLogs = await host.getEngineLogs();
+      await host.openDrawerTab('controls');
+      const spLogs = await (async () => {
+        const deadline = Date.now() + 25000;
+        let last = '';
+        while (Date.now() < deadline) {
+          last = await host.evalExpr('document.querySelector("#engine-log-box")?.innerText || ""', false);
+          if (last.includes('Entering the main loop')) return last;
+          await sleep(250);
+        }
+        return last;
+      })();
       assert.ok(spLogs.includes('Entering the main loop'), `Singleplayer engine did not enter main loop:\n${spLogs.slice(-500)}`);
+      await host.evalExpr('document.querySelector("#btn-close-drawer")?.click()', false);
+      await sleep(600);
+      const spNonBlack = await host.measureCanvasNonBlackPct();
       assert.ok(spNonBlack >= 10, `Singleplayer viewport appears blank (${spNonBlack}% non-black)`);
       console.log(`PASS [B1] Singleplayer running (nonBlack=${spNonBlack}%, logLines=${spLogs.split('\n').length})`);
 

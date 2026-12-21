@@ -697,4 +697,45 @@ describe('AutoProxyPool (master server & public IPv4 bridge routing)', () => {
       vi.useRealTimers();
     }
   });
+  it('uses single-leg hedging for non-master DNS game servers and caches unauthorized bridge-wide with token forwarding', () => {
+    const sockets: FakeWs[] = [];
+    const router = new NetRouter();
+    const pool = new AutoProxyPool(router, {
+      bridgeUrl: 'wss://bridge.example.com/bridge',
+      bridgeToken: 'tok-123',
+      masterWaveSize: 4,
+      hedgeDelayMs: 60_000,
+      blockedTargetTtlMs: 60_000,
+      wsFactory: () => {
+        const ws = new FakeWs();
+        sockets.push(ws);
+        return ws;
+      },
+    });
+
+    // Regular game server resolved by hostname must NOT trigger a 4-leg master wave
+    const gameVip = pool.resolveHostname('play.example.com')!;
+    expect(pool.sendOutbound(gameVip, 25666, 40000, new Uint8Array([0x8f, 0xff, 0, 1]))).toBe(true);
+    expect(sockets.length).toBe(1);
+
+    sockets[0].triggerOpen();
+    expect(JSON.parse(sockets[0].sent[0] as string)).toEqual({
+      type: 'open_proxy',
+      target_host: 'play.example.com',
+      target_port: 25666,
+      token: 'tok-123',
+    });
+
+    // unauthorized must block all subsequent targets on the same bridge until token changes
+    sockets[0].triggerJson({ type: 'error', code: 'unauthorized', message: 'bad token' });
+    const otherVip = pool.resolveHostname('dfms.doom2d.org')!;
+    expect(pool.sendOutbound(otherVip, 25665, 40001, new Uint8Array([1, 2, 3, 4]))).toBe(false);
+    expect(sockets.length).toBe(1);
+
+    // Updating token clears the bridge-wide auth block
+    pool.setBridgeToken('tok-456');
+    expect(pool.sendOutbound(otherVip, 25665, 40001, new Uint8Array([1, 2, 3, 4]))).toBe(true);
+    expect(sockets.length).toBe(5); // 1 prior + 4-leg wave for known master dfms.doom2d.org:25665
+    pool.dispose();
+  });
 });
