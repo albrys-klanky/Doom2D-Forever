@@ -36,6 +36,14 @@ const MASTER_MAX_CONCURRENT_LEGS = 8;
 const STALE_WINNER_CONNECT_MS = 1500;
 const BLOCKED_TARGET_TTL_MS = 60_000;
 
+const KNOWN_MASTER_HOSTS = new Set(['dfms.doom2d.org', 'dfms2.doom2d.org']);
+const KNOWN_MASTER_PORTS = new Set([25665, 1005]);
+
+function isKnownMasterTarget(host: string, port: number): boolean {
+  const lower = host.trim().toLowerCase();
+  return KNOWN_MASTER_HOSTS.has(lower) || (lower.startsWith('dfms') && KNOWN_MASTER_PORTS.has(port));
+}
+
 function isEnetConnectPacket(payload: Uint8Array): boolean {
   if (payload.byteLength < 50) return false;
   const rawHdr = (payload[0] << 8) | payload[1];
@@ -80,6 +88,7 @@ export interface AutoProxyWebSocketLike {
 
 export interface AutoProxyOptions {
   bridgeUrl?: string;
+  bridgeToken?: string;
   wsFactory?: (url: string) => AutoProxyWebSocketLike;
   onError?: (msg: string) => void;
   maxSessions?: number;
@@ -134,6 +143,8 @@ interface AutoProxySession {
 export class AutoProxyPool {
   private router: NetRouter;
   private bridgeUrl: string | null;
+  private bridgeToken: string;
+  private authBlockedUntil = 0;
   private wsFactory: (url: string) => AutoProxyWebSocketLike;
   private onError?: (msg: string) => void;
   private maxSessions: number;
@@ -159,6 +170,7 @@ export class AutoProxyPool {
   constructor(router: NetRouter, opts: AutoProxyOptions = {}) {
     this.router = router;
     this.bridgeUrl = opts.bridgeUrl ? normalizeBridgeWsUrl(opts.bridgeUrl) : null;
+    this.bridgeToken = opts.bridgeToken ? opts.bridgeToken.trim() : '';
     this.wsFactory =
       opts.wsFactory ?? ((url) => new WebSocket(url) as unknown as AutoProxyWebSocketLike);
     this.onError = opts.onError;
@@ -180,11 +192,20 @@ export class AutoProxyPool {
     this.blockedTargetTtlMs = Math.max(0, opts.blockedTargetTtlMs ?? BLOCKED_TARGET_TTL_MS);
   }
 
+  setBridgeToken(rawToken: string): void {
+    const next = rawToken.trim();
+    if (next !== this.bridgeToken) {
+      this.bridgeToken = next;
+      this.authBlockedUntil = 0;
+    }
+  }
+
   setBridgeUrl(rawUrl: string): void {
     const normalized = normalizeBridgeWsUrl(rawUrl);
     if (normalized !== this.bridgeUrl) {
       this.closeAllSessions();
       this.blockedUntil.clear();
+      this.authBlockedUntil = 0;
       this.bridgeUrl = normalized;
     }
   }
@@ -236,8 +257,14 @@ export class AutoProxyPool {
     }
 
     const dst = dstHostBe >>> 0;
+    if (this.authBlockedUntil > 0) {
+      if (Date.now() < this.authBlockedUntil) {
+        return false;
+      }
+      this.authBlockedUntil = 0;
+    }
+
     const mappedHost = this.vipToHost.get(dst) ?? null;
-    const isMaster = mappedHost !== null;
     let targetHost: string | null = mappedHost;
     if (!targetHost) {
       if (!isPublicIpv4Be(dst)) {
@@ -245,6 +272,7 @@ export class AutoProxyPool {
       }
       targetHost = beToIpv4(dst);
     }
+    const isMaster = mappedHost !== null && isKnownMasterTarget(mappedHost, port);
 
     const key = `${targetHost}:${port}`;
     const blockedExpiry = this.blockedUntil.get(key);
@@ -408,13 +436,20 @@ export class AutoProxyPool {
     ws.onopen = () => {
       if (session.closed || leg.closed) return;
       try {
-        ws.send(
-          JSON.stringify({
-            type: 'open_proxy',
-            target_host: session.targetHost,
-            target_port: session.targetPort,
-          })
-        );
+        const openMsg: {
+          type: 'open_proxy';
+          target_host: string;
+          target_port: number;
+          token?: string;
+        } = {
+          type: 'open_proxy',
+          target_host: session.targetHost,
+          target_port: session.targetPort,
+        };
+        if (this.bridgeToken) {
+          openMsg.token = this.bridgeToken;
+        }
+        ws.send(JSON.stringify(openMsg));
       } catch {
         this.handleLegFailure(session, leg);
       }
@@ -451,7 +486,12 @@ export class AutoProxyPool {
           this.onError?.(
             `Bridge proxy error for ${session.targetHost}:${session.targetPort} (${code}): ${msg.message ?? ''}`.trim()
           );
-          if (code === 'target_blocked' || code === 'unauthorized') {
+          if (code === 'unauthorized') {
+            if (this.blockedTargetTtlMs > 0) {
+              this.authBlockedUntil = Date.now() + this.blockedTargetTtlMs;
+            }
+            this.closeAllSessions();
+          } else if (code === 'target_blocked') {
             if (this.blockedTargetTtlMs > 0) {
               this.blockedUntil.set(session.key, Date.now() + this.blockedTargetTtlMs);
             }

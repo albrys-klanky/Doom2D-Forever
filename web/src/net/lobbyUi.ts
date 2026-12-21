@@ -730,6 +730,7 @@ export class NetworkLobbyController {
     const bridgeTokenIn = container.querySelector<HTMLInputElement>('#net-bridge-token');
     bridgeTokenIn?.addEventListener('input', () => {
       this.bridgeToken = bridgeTokenIn.value.trim();
+      this.runtime.getAutoProxy().setBridgeToken(this.bridgeToken);
     });
 
     const bridgeCertIn = container.querySelector<HTMLInputElement>('#net-bridge-certhash');

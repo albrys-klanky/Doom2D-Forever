@@ -28,7 +28,7 @@
       "strict_route": false,
       "stack": "gvisor",
       "include_uid": [
-        997
+        "REPLACE_WITH_NUMERIC_D2DF_UID"
       ],
       "route_exclude_address": [
         "127.0.0.0/8",

@@ -585,6 +585,8 @@ begin
 
   g_Options_SetDefault();
   g_Options_SetDefaultVideo();
+  g_Console_SysInit();
+  // Apply --lang after g_Console_SysInit() so explicit CLI flags override persisted dfconfig.cfg
   i := 1;
   while i <= ParamCount() do
   begin
@@ -605,7 +607,6 @@ begin
     end;
     i += 1;
   end;
-  g_Console_SysInit();
   if not sys_SetDisplayMode(gRC_Width, gRC_Height, gBPP, gRC_FullScreen, gRC_Maximized, False) then
     Raise Exception.Create('Failed to set videomode on startup.');
 
