@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { InputHost, VIRTUAL_KEY_MAP, WEB_EV_BLUR, WEB_EV_KEYDOWN, WEB_EV_KEYUP, WEB_EV_RESIZE, WEB_EV_TEXT, WEB_EV_VKEY } from './input';
-import { TouchGamepadOverlay } from './touch';
+import { LiveTouchKeyboardController, TouchGamepadOverlay } from './touch';
 import { encodeCp1251, quoteConsoleArg } from './runtime';
 import { doomPanToWebAudio, WebAudioHost } from './webaudio';
 
@@ -553,6 +553,7 @@ describe('TouchGamepadOverlay Pointer & Layout Controls', () => {
     const btnDefs = [
       ['Escape', '0'],
       ['Enter', '0'],
+      ['Backquote', '0'],
       ['VK_NEXT', '0'],
       ['VK_OPEN', '0'],
       ['VK_FIRE', '1'],
@@ -565,8 +566,15 @@ describe('TouchGamepadOverlay Pointer & Layout Controls', () => {
       return b;
     });
     const kbdBtn = makeEl('button');
+    const utilityBarEl = makeEl('div');
+    const actionClusterEl = makeEl('div');
     const container = makeEl('div');
-    container._bySel = { '#touch-dpad': dpadEl, '#touch-btn-kbd': kbdBtn };
+    container._bySel = {
+      '#touch-utility-bar': utilityBarEl,
+      '#touch-dpad': dpadEl,
+      '#touch-action-cluster': actionClusterEl,
+      '#touch-btn-kbd': kbdBtn,
+    };
     container._allBySel = { '.touch-key-btn': keyBtns };
     let capturedHtml = '';
     Object.defineProperty(container, 'innerHTML', {
@@ -577,10 +585,10 @@ describe('TouchGamepadOverlay Pointer & Layout Controls', () => {
     const prevWin = (globalThis as any).window;
     const prevDoc = (globalThis as any).document;
     const prevNavDesc = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
-    const winListeners = new Map<string, Array<() => void>>();
+    const winListeners = new Map<string, Array<(e?: any) => void>>();
     (globalThis as any).window = {
       matchMedia: () => ({ matches: true, addEventListener: vi.fn() }),
-      addEventListener: (ev: string, fn: () => void) => {
+      addEventListener: (ev: string, fn: (e?: any) => void) => {
         const list = winListeners.get(ev) ?? [];
         list.push(fn);
         winListeners.set(ev, list);
@@ -600,12 +608,34 @@ describe('TouchGamepadOverlay Pointer & Layout Controls', () => {
         toggleTextInput: toggleText,
       });
 
-      // Utility strip sits top-left (clear of right-side HUD) & action buttons use VK_*
-      expect(capturedHtml).toContain('top-2 left-2');
+      // Utility strip sits top-left (clear of right-side HUD), has ENTER + console (~), and no cryptic OK button
+      expect(capturedHtml).toContain('top-2.5 left-2.5');
+      expect(capturedHtml).toContain('ENTER');
+      expect(capturedHtml).toContain('data-touch-key="Backquote"');
+      expect(capturedHtml).not.toMatch(/>\s*OK\s*</);
+      // Responsive laptop-friendly touch targets (w-36 on phone -> lg:w-56 on touchscreen laptop)
+      expect(capturedHtml).toContain('w-36 h-36');
+      expect(capturedHtml).toContain('lg:w-56 lg:h-56');
+      expect(capturedHtml).toContain('lg:w-28 lg:h-24');
       expect(capturedHtml).toContain('data-touch-key="VK_FIRE"');
       expect(capturedHtml).toContain('data-touch-key="VK_JUMP"');
       expect(capturedHtml).toContain('data-touch-key="VK_OPEN"');
       expect(capturedHtml).toContain('data-touch-key="VK_NEXT"');
+
+      // Touch size multiplier scales all clusters cleanly from their corners
+      overlay.setSize('lg');
+      expect(dpadEl.style.transform).toBe('scale(1.25)');
+      expect(actionClusterEl.style.transform).toBe('scale(1.25)');
+      expect(utilityBarEl.style.transform).toBe('scale(1.25)');
+      overlay.setSize('sm');
+      expect(dpadEl.style.transform).toBe('scale(0.85)');
+      overlay.setSize('md');
+      expect(dpadEl.style.transform).toBe('');
+
+      // Long-press contextmenu is suppressed so holding FIRE/JUMP/D-Pad on Windows touchscreens never breaks
+      const ctxPrevent = vi.fn();
+      container.dispatch('contextmenu', { preventDefault: ctxPrevent });
+      expect(ctxPrevent).toHaveBeenCalledTimes(1);
 
       // Hidden before engine starts, visible once running on touch device
       expect(container.classList.contains('hidden')).toBe(true);
@@ -639,6 +669,202 @@ describe('TouchGamepadOverlay Pointer & Layout Controls', () => {
       (globalThis as any).document = prevDoc;
       if (prevNavDesc) Object.defineProperty(globalThis, 'navigator', prevNavDesc);
     }
+  });
+
+  it('prevents touchscreen laptops from auto-hijacking physical keyboard console input', () => {
+    const makeEl = () => {
+      const listeners = new Map<string, Array<(e: any) => void>>();
+      const classes = new Set<string>();
+      const el: any = {
+        dataset: {},
+        style: {},
+        classList: {
+          add: (...c: string[]) => c.forEach((x) => classes.add(x)),
+          remove: (...c: string[]) => c.forEach((x) => classes.delete(x)),
+          toggle: (c: string, force?: boolean) => {
+            if (force === undefined) classes.has(c) ? classes.delete(c) : classes.add(c);
+            else if (force) classes.add(c);
+            else classes.delete(c);
+          },
+          contains: (c: string) => classes.has(c),
+        },
+        addEventListener: (ev: string, fn: (e: any) => void) => {
+          const list = listeners.get(ev) ?? [];
+          list.push(fn);
+          listeners.set(ev, list);
+        },
+        dispatch: (ev: string, payload: any = {}) => {
+          for (const fn of listeners.get(ev) ?? []) fn({ preventDefault: vi.fn(), ...payload });
+        },
+        contains: () => false,
+        setPointerCapture: vi.fn(),
+        getBoundingClientRect: () => ({ left: 0, top: 0, width: 100, height: 100 }),
+        querySelector: (sel: string): any => el._bySel?.[sel] ?? null,
+        querySelectorAll: (sel: string): any[] => el._allBySel?.[sel] ?? [],
+      };
+      return el;
+    };
+
+    const dpadEl = makeEl();
+    dpadEl._allBySel = { '.dpad-cell': [] };
+    const tildeBtn = makeEl();
+    tildeBtn.dataset.touchKey = 'Backquote';
+    tildeBtn.dataset.primary = '0';
+    const container = makeEl();
+    container._bySel = {
+      '#touch-utility-bar': makeEl(),
+      '#touch-dpad': dpadEl,
+      '#touch-action-cluster': makeEl(),
+      '#touch-btn-kbd': makeEl(),
+    };
+    container._allBySel = { '.touch-key-btn': [tildeBtn] };
+
+    const prevWin = (globalThis as any).window;
+    const prevDoc = (globalThis as any).document;
+    const prevNavDesc = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+    const winListeners = new Map<string, Array<(e: any) => void>>();
+
+    // Touchscreen laptop: primary pointer is fine (trackpad/mouse), maxTouchPoints = 10
+    (globalThis as any).window = {
+      matchMedia: () => ({ matches: false, addEventListener: vi.fn() }),
+      addEventListener: (ev: string, fn: (e: any) => void) => {
+        const list = winListeners.get(ev) ?? [];
+        list.push(fn);
+        winListeners.set(ev, list);
+      },
+    };
+    (globalThis as any).document = { hidden: false, addEventListener: vi.fn() };
+    Object.defineProperty(globalThis, 'navigator', {
+      value: { maxTouchPoints: 10 },
+      configurable: true,
+    });
+
+    try {
+      const overlay = new TouchGamepadOverlay(container, 'auto', {
+        sendKey: vi.fn(),
+        toggleTextInput: vi.fn(),
+      });
+      overlay.setEngineRunning(true);
+
+      // Before touching the screen on a hybrid laptop, touch overlay stays out of the way
+      expect(overlay.shouldBeVisible()).toBe(false);
+      expect(overlay.shouldAutoOpenVirtualKeyboard()).toBe(false);
+
+      // Touching the screen reveals touch controls and marks touch as latest input
+      for (const fn of winListeners.get('pointerdown') ?? []) {
+        fn({ pointerType: 'touch', target: null });
+      }
+      expect(overlay.shouldBeVisible()).toBe(true);
+      expect(overlay.shouldAutoOpenVirtualKeyboard()).toBe(true);
+
+      // Pressing '~' on the physical laptop keyboard clears touch-keyboard auto-open
+      // so the console never hijacks focus into a mobile input bar
+      for (const fn of winListeners.get('keydown') ?? []) {
+        fn({ code: 'Backquote', target: { id: 'd2df-canvas' } });
+      }
+      expect(overlay.shouldAutoOpenVirtualKeyboard()).toBe(false);
+
+      // Tapping the on-screen '~' button re-enables virtual keyboard auto-open for touch console use
+      tildeBtn.dispatch('pointerdown', { pointerId: 7, pointerType: 'touch' });
+      expect(overlay.shouldAutoOpenVirtualKeyboard()).toBe(true);
+    } finally {
+      (globalThis as any).window = prevWin;
+      (globalThis as any).document = prevDoc;
+      if (prevNavDesc) Object.defineProperty(globalThis, 'navigator', prevNavDesc);
+    }
+  });
+
+  it('streams direct live characters, Backspace, and console helper keys without an OK button', () => {
+    const makeEl = () => {
+      const listeners = new Map<string, Array<(e: any) => void>>();
+      const classes = new Set<string>(['hidden']);
+      const el: any = {
+        value: '',
+        dataset: {},
+        focus: vi.fn(),
+        blur: vi.fn(),
+        setSelectionRange: vi.fn(),
+        classList: {
+          add: (...c: string[]) => c.forEach((x) => classes.add(x)),
+          remove: (...c: string[]) => c.forEach((x) => classes.delete(x)),
+          contains: (c: string) => classes.has(c),
+        },
+        addEventListener: (ev: string, fn: (e: any) => void) => {
+          const list = listeners.get(ev) ?? [];
+          list.push(fn);
+          listeners.set(ev, list);
+        },
+        dispatch: (ev: string, payload: any = {}) => {
+          const evObj = { preventDefault: vi.fn(), ...payload };
+          for (const fn of listeners.get(ev) ?? []) fn(evObj);
+          return evObj;
+        },
+        querySelector: (sel: string): any => el._bySel?.[sel] ?? null,
+        querySelectorAll: (sel: string): any[] => el._allBySel?.[sel] ?? [],
+      };
+      return el;
+    };
+
+    const tabBtn = makeEl();
+    tabBtn.dataset.kbdKey = 'Tab';
+    const upBtn = makeEl();
+    upBtn.dataset.kbdKey = 'ArrowUp';
+    const enterBtn = makeEl();
+    enterBtn.dataset.kbdKey = 'Enter';
+    const closeBtn = makeEl();
+    const wrapEl = makeEl();
+    wrapEl._bySel = { '#mobile-text-close': closeBtn };
+    wrapEl._allBySel = { '[data-kbd-key]': [tabBtn, upBtn, enterBtn] };
+    const inputEl = makeEl();
+
+    const keys: Array<[string, boolean]> = [];
+    const texts: string[] = [];
+    const visEvents: boolean[] = [];
+
+    const kbd = new LiveTouchKeyboardController(wrapEl, inputEl, {
+      sendKey: (code, down) => keys.push([code, down]),
+      sendText: (t) => texts.push(t),
+      onVisibilityChange: (v) => visEvents.push(v),
+    });
+
+    kbd.open();
+    expect(kbd.isVisible()).toBe(true);
+    expect(wrapEl.classList.contains('hidden')).toBe(false);
+    expect(inputEl.focus).toHaveBeenCalledTimes(1);
+    expect(inputEl.value).toBe('\u200B');
+
+    // Live character typing streams immediately without any OK button
+    inputEl.value = '\u200Bgod';
+    inputEl.dispatch('input', { inputType: 'insertText' });
+    expect(texts).toEqual(['god']);
+    expect(inputEl.value).toBe('\u200B');
+
+    // Soft-keyboard Backspace deletes sentinel -> sends Backspace down/up immediately
+    inputEl.value = '';
+    inputEl.dispatch('input', { inputType: 'deleteContentBackward' });
+    expect(keys.slice(-2)).toEqual([['Backspace', true], ['Backspace', false]]);
+    expect(inputEl.value).toBe('\u200B');
+
+    // Console helper buttons keep OSK focused & stay open after Enter
+    const tabEv = tabBtn.dispatch('pointerdown');
+    expect(tabEv.preventDefault).toHaveBeenCalledTimes(1);
+    expect(keys.slice(-2)).toEqual([['Tab', true], ['Tab', false]]);
+
+    upBtn.dispatch('pointerdown');
+    expect(keys.slice(-2)).toEqual([['ArrowUp', true], ['ArrowUp', false]]);
+
+    enterBtn.dispatch('pointerdown');
+    expect(keys.slice(-2)).toEqual([['Enter', true], ['Enter', false]]);
+    expect(kbd.isVisible()).toBe(true);
+
+    // Hardware keydown Backquote & Escape behavior
+    inputEl.dispatch('keydown', { code: 'Backquote', key: '`' });
+    expect(keys.slice(-2)).toEqual([['Backquote', true], ['Backquote', false]]);
+
+    inputEl.dispatch('keydown', { code: 'Escape', key: 'Escape' });
+    expect(kbd.isVisible()).toBe(false);
+    expect(wrapEl.classList.contains('hidden')).toBe(true);
+    expect(visEvents).toEqual([true, false]);
   });
 
   it('centers Doom2DF pan=0.0 across both stereo channels and maps [-1, +1] symmetrically', async () => {
