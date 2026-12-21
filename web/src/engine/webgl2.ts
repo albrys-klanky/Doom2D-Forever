@@ -453,18 +453,22 @@ export class WebGL2Host {
   /**
    * Captures the current rendered frame as a PNG data URL even when
    * preserveDrawingBuffer is false, by re-blitting the last offscreen FBO
-   * color texture onto the default framebuffer immediately before toDataURL().
+   * color texture (`lastBlitTexId`) onto the default framebuffer immediately
+   * before calling `toDataURL()`.
+   *
+   * Note: because the WebGL2 context is created with `preserveDrawingBuffer: false`,
+   * reliable capture outside the active `requestAnimationFrame` turn depends on
+   * a tracked offscreen FBO texture (`lastBlitTexId > 0`). If the WebGL context is
+   * currently lost, returns an empty string; if called before the first FBO blit
+   * (`lastBlitTexId === 0`), falls back to `canvas.toDataURL()` (which may be blank
+   * once the browser has composited the drawing buffer).
    */
   captureCanvasPng(): string {
     const gl = this.gl;
-    if (
-      !gl ||
-      this.isGlLost(gl) ||
-      this.lastBlitTexId === 0 ||
-      !this.program ||
-      !this.vao ||
-      !this.vbo
-    ) {
+    if (!gl || this.isGlLost(gl)) {
+      return '';
+    }
+    if (this.lastBlitTexId === 0 || !this.program || !this.vao || !this.vbo) {
       return this.canvas.toDataURL('image/png');
     }
     const blitTex = this.textures.get(this.lastBlitTexId);

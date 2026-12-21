@@ -42,6 +42,7 @@ export interface RuntimeCallbacks {
   onP2PError?: (message: string) => void;
   onBridgeStateChange?: (snapshot: BridgeSnapshot) => void;
   onBridgeError?: (message: string) => void;
+  onContextRestored?: () => void;
 }
 
 const utf8Decoder = new TextDecoder('utf-8');
@@ -116,7 +117,17 @@ export class Doom2DFRuntime {
     this.callbacks = callbacks;
     this.glHost = new WebGL2Host(canvas, {
       onContextRestored: () => {
-        if (this.running) {
+        if (!this.running) return;
+        // Clearing GPU object mirrors invalidates previously uploaded Pascal textures
+        // (fonts, sprites, tiles, sky). Trigger a clean restart when wired so GPU assets
+        // are re-uploaded instead of rendering black/empty textures.
+        this.callbacks.onLog?.(
+          'stderr',
+          '[WebGL2] Context restored — restarting engine to re-upload textures.'
+        );
+        if (this.callbacks.onContextRestored) {
+          this.callbacks.onContextRestored();
+        } else {
           this.inputHost.requestEngineResize();
         }
       },

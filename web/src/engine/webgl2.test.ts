@@ -424,6 +424,7 @@ describe('WebGL2Host Driver Equivalence & State Management', () => {
     canvas._dispatch('webglcontextlost', { preventDefault });
     expect(preventDefault).toHaveBeenCalledTimes(1);
     expect(onLost).toHaveBeenCalledTimes(1);
+    expect(host.captureCanvasPng()).toBe('');
 
     // Drawing / clearing while context is lost must be safely skipped
     const words: number[] = [CMD_CLEAR, GL_COLOR_BUFFER_BIT];

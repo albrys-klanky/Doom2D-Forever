@@ -327,6 +327,9 @@ class Doom2DFApp {
       onUserDataChanged: () => {
         void this.refreshUserFiles();
       },
+      onContextRestored: () => {
+        void this.launchGame();
+      },
       onGamepadChange: (count) => {
         if (count !== this.gamepadCount) {
           this.gamepadCount = count;
