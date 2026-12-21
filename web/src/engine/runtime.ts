@@ -114,7 +114,13 @@ export class Doom2DFRuntime {
   constructor(canvas: HTMLCanvasElement, callbacks: RuntimeCallbacks = {}) {
     this.canvas = canvas;
     this.callbacks = callbacks;
-    this.glHost = new WebGL2Host(canvas);
+    this.glHost = new WebGL2Host(canvas, {
+      onContextRestored: () => {
+        if (this.running) {
+          this.inputHost.requestEngineResize();
+        }
+      },
+    });
     this.audioHost = new WebAudioHost();
     this.netRouter = new NetRouter();
     this.p2p = new P2PNetworkManager(this.netRouter, {
@@ -184,6 +190,10 @@ export class Doom2DFRuntime {
 
   setPixelScaleMode(mode: 'auto' | '1x' | '2x'): void {
     this.inputHost.setPixelScaleMode(mode);
+  }
+
+  captureCanvasPng(): string {
+    return this.glHost.captureCanvasPng();
   }
 
   /**
@@ -355,8 +365,8 @@ export class Doom2DFRuntime {
 
         sys_set_mode: (w: number, h: number, fullscreen: number) => {
           if (w >= 320 && h >= 200) {
-            this.canvas.width = w;
-            this.canvas.height = h;
+            if (this.canvas.width !== w) this.canvas.width = w;
+            if (this.canvas.height !== h) this.canvas.height = h;
           }
           if (fullscreen !== 0 && !document.fullscreenElement) {
             void this.canvas.parentElement?.requestFullscreen?.().catch(() => {});
