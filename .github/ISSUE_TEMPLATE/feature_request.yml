@@ -1,0 +1,44 @@
+name: Feature Request
+description: Suggest a new feature or UX improvement for Web Doom 2D Forever
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Have an idea to improve Web Doom 2D Forever? Share the details below!
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Web Frontend / UI (web/)
+        - WebAssembly Engine (Doom2DF.wasm)
+        - Mobile UI / Touch Controls
+        - Multiplayer (WebRTC P2P / Bridge)
+        - Saves / WAD Management
+        - Documentation / Tests
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or Motivation
+      description: What problem does this solve, or what experience would it improve?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed Solution
+      description: Describe how you envision this feature working.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives or Additional Context
+      description: Any alternative ideas, mockups, screenshots, or references.
+    validations:
+      required: false

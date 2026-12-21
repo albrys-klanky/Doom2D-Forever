@@ -1,0 +1,34 @@
+// Doom 2D Forever Hybrid Dedicated Server Configuration (Native + Web Crossplay)
+// Installed at /etc/d2df-server/server.cfg (mode 0640, root:d2df-server).
+// Uses official open DF-Assets (doom2d.pk3) so native and browser clients match out of the box.
+
+// Public server identity & master-server listing (dfms.doom2d.org / dfms2.doom2d.org)
+sv_name "Doom2DF Hybrid Server (Web+Native)"
+sv_public 1
+sv_port 25666
+sv_maxplrs 16
+sv_intertime 10
+
+// Security defaults:
+// - Keep RCON disabled unless needed (never commit real passwords into git).
+// - Disable UPnP/NAT-PMP port forwarding on a public VPS.
+sv_passwd ""
+sv_rcon 0
+sv_forwardports 0
+
+// Important for co-located web proxy crossplay:
+// Browser clients arriving through d2df-bridge connect from 127.0.0.1:<ephemeral_port>.
+// Disabling IP-level autobans prevents a single misbehaving web client from banning
+// 127.0.0.1 for all other web players. d2df-bridge enforces per-session ENet validation
+// and packet/byte rate limits before traffic reaches the game server.
+sv_autoban_threshold 0
+sv_autoban_permanent 0
+sv_autoban_packet_timeout 0
+
+// Match rules
+g_gamemode dm
+g_timelimit 900
+g_scorelimit 30
+
+// Start headless dedicated server on 0.0.0.0:25666 (and ping port 57133/udp) with 0 local players
+host 0.0.0.0 25666 doom2d.pk3 MAP01 0

@@ -77,7 +77,10 @@ class Doom2DFApp {
   private netRefreshTimer = 0;
 
   private langExplicit = localStorage.getItem('d2df_lang') !== null;
-  private lang: GameLang = (localStorage.getItem('d2df_lang') as GameLang) || 'English';
+  private lang: GameLang = (() => {
+    const stored = localStorage.getItem('d2df_lang');
+    return stored === 'Russian' || stored === 'English' ? stored : 'English';
+  })();
   private pixelScale: PixelScale = (localStorage.getItem('d2df_scale') as PixelScale) || 'auto';
   private touchMode: TouchMode = (localStorage.getItem('d2df_touch') as TouchMode) || 'auto';
   private touchSize: TouchSize = (() => {
@@ -368,6 +371,9 @@ class Doom2DFApp {
       },
       onUserDataChanged: () => {
         void this.refreshUserFiles();
+      },
+      onContextRestored: () => {
+        void this.launchGame();
       },
       onGamepadChange: (count) => {
         if (count !== this.gamepadCount) {
@@ -1262,7 +1268,7 @@ class Doom2DFApp {
       },
       getLogs: () => this.logs.map((l) => l.line),
       getCanvasSize: () => ({ width: this.canvas.width, height: this.canvas.height }),
-      captureCanvasPng: () => this.canvas.toDataURL("image/png"),
+      captureCanvasPng: () => this.runtime.captureCanvasPng(),
       stop: async () => {
         await this.runtime.stop();
       },

@@ -142,6 +142,12 @@ export class InputHost {
     }
   }
 
+  requestEngineResize(): void {
+    this.syncCanvasResolution(false);
+    const { width, height } = this.getCanvasSize();
+    this.push(WEB_EV_RESIZE, width, height, 0);
+  }
+
   syncCanvasResolution(emitEvent: boolean): void {
     const parent = this.canvas.parentElement;
     const rect = parent ? parent.getBoundingClientRect() : this.canvas.getBoundingClientRect();

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Packages the deterministic Doom 2D Forever Web release archive:
+# Packages the deterministic Web-Doom2D-Forever release archive:
 #   - Static web assets (web/dist: HTML, JS, CSS, Service Worker, Doom2DF.wasm, DF-Assets)
 #   - Compiled d2df-bridge proxy binary (WebSocket/WebTransport <-> UDP)
 #   - Deployment configs (Caddyfile, docker-compose.yml, systemd unit, signaling-server.mjs)
@@ -15,6 +15,16 @@ WEB_DIST="${WEB_DIST:-web/dist}"
 BRIDGE_BIN="${BRIDGE_BIN:-bridge/target/release/d2df-bridge}"
 SOURCE_DATE_EPOCH="${SOURCE_DATE_EPOCH:-$(git log -1 --format=%ct 2>/dev/null || date +%s)}"
 
+if [[ ! "${VERSION}" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ || "${VERSION}" == *".."* ]]; then
+  echo "Error: invalid VERSION '${VERSION}' (must match ^[A-Za-z0-9][A-Za-z0-9._-]*$ without '..')" >&2
+  exit 1
+fi
+
+if [[ ! "${ARCH}" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ || "${ARCH}" == *".."* ]]; then
+  echo "Error: invalid ARCH '${ARCH}' (must match ^[A-Za-z0-9][A-Za-z0-9._-]*$ without '..')" >&2
+  exit 1
+fi
+
 if [[ ! -d "${WEB_DIST}" || ! -f "${WEB_DIST}/index.html" ]]; then
   echo "Error: web build directory '${WEB_DIST}' not found or missing index.html" >&2
   exit 1
@@ -25,7 +35,7 @@ if [[ ! -x "${BRIDGE_BIN}" ]]; then
   exit 1
 fi
 
-PKG_NAME="doom2d-forever-web-${VERSION}-${ARCH}"
+PKG_NAME="web-doom2d-forever-${VERSION}-${ARCH}"
 STAGE_DIR="$(mktemp -d)"
 trap 'rm -rf "${STAGE_DIR}"' EXIT
 
@@ -43,6 +53,10 @@ install -m 0644 docker-compose.yml "${STAGE_DIR}/${PKG_NAME}/deploy/docker-compo
 install -m 0644 scripts/signaling-server.mjs "${STAGE_DIR}/${PKG_NAME}/scripts/signaling-server.mjs"
 install -m 0644 deploy/README-DEPLOY.md "${STAGE_DIR}/${PKG_NAME}/README-DEPLOY.md"
 install -m 0644 COPYING "${STAGE_DIR}/${PKG_NAME}/COPYING"
+
+# Normalize permissions across hosts so release archive hashes are reproducible
+chmod -R a+rX,go-w "${STAGE_DIR}/${PKG_NAME}"
+chmod 0755 "${STAGE_DIR}/${PKG_NAME}/bridge/d2df-bridge"
 
 ARCHIVE_PATH="$(cd "${OUT_DIR}" && pwd)/${PKG_NAME}.tar.gz"
 tar -C "${STAGE_DIR}" \

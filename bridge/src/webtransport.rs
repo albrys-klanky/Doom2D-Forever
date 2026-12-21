@@ -150,13 +150,8 @@ pub async fn serve_webtransport(
             let conn_rx = Arc::clone(&connection);
             let in_tx_dg = in_tx.clone();
             let dg_reader = tokio::spawn(async move {
-                loop {
-                    match conn_rx.receive_datagram().await {
-                        Ok(dg) => {
-                            let _ = in_tx_dg.try_send(InboundMsg::Datagram(dg.payload().to_vec()));
-                        }
-                        Err(_) => break,
-                    }
+                while let Ok(dg) = conn_rx.receive_datagram().await {
+                    let _ = in_tx_dg.try_send(InboundMsg::Datagram(dg.payload().to_vec()));
                 }
             });
 
