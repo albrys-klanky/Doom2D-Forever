@@ -53,6 +53,7 @@ export interface AutoProxyWebSocketLike {
 
 export interface AutoProxyOptions {
   bridgeUrl?: string;
+  bridgeToken?: string;
   wsFactory?: (url: string) => AutoProxyWebSocketLike;
   onError?: (msg: string) => void;
   maxSessions?: number;
@@ -83,6 +84,7 @@ interface AutoProxySession {
 export class AutoProxyPool {
   private router: NetRouter;
   private bridgeUrl: string | null;
+  private bridgeToken: string;
   private wsFactory: (url: string) => AutoProxyWebSocketLike;
   private onError?: (msg: string) => void;
   private maxSessions: number;
@@ -99,11 +101,16 @@ export class AutoProxyPool {
   constructor(router: NetRouter, opts: AutoProxyOptions = {}) {
     this.router = router;
     this.bridgeUrl = opts.bridgeUrl ? normalizeBridgeWsUrl(opts.bridgeUrl) : null;
+    this.bridgeToken = opts.bridgeToken ? opts.bridgeToken.trim() : '';
     this.wsFactory =
       opts.wsFactory ?? ((url) => new WebSocket(url) as unknown as AutoProxyWebSocketLike);
     this.onError = opts.onError;
     this.maxSessions = Math.max(1, opts.maxSessions ?? MAX_AUTO_SESSIONS);
     this.idleTimeoutMs = Math.max(1000, opts.idleTimeoutMs ?? IDLE_TIMEOUT_MS);
+  }
+
+  setBridgeToken(rawToken: string): void {
+    this.bridgeToken = rawToken.trim();
   }
 
   setBridgeUrl(rawUrl: string): void {
@@ -249,13 +256,20 @@ export class AutoProxyPool {
     ws.onopen = () => {
       if (session.closed) return;
       try {
-        ws.send(
-          JSON.stringify({
-            type: 'open_proxy',
-            target_host: targetHost,
-            target_port: targetPort,
-          })
-        );
+        const openMsg: {
+          type: 'open_proxy';
+          target_host: string;
+          target_port: number;
+          token?: string;
+        } = {
+          type: 'open_proxy',
+          target_host: targetHost,
+          target_port: targetPort,
+        };
+        if (this.bridgeToken) {
+          openMsg.token = this.bridgeToken;
+        }
+        ws.send(JSON.stringify(openMsg));
       } catch {
         this.closeSession(session);
       }
