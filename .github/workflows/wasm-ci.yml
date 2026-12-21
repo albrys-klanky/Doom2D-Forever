@@ -1,4 +1,4 @@
-name: Doom 2D Forever Web CI
+name: Web-Doom2D-Forever CI
 
 on:
   push:

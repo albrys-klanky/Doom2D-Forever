@@ -1,4 +1,4 @@
-# Doom 2D Forever WebAssembly Build & Deployment Guide
+# Web-Doom2D-Forever Build & Deployment Guide
 
 This guide covers building, packaging, and deploying the browser port of **Doom 2D Forever** (WASM + PWA + WebRTC P2P + Rust `d2df-bridge`).
 
