@@ -548,6 +548,10 @@ export class LiveTouchKeyboardController {
         return;
       }
 
+      if (this.composing || e.isComposing) {
+        return;
+      }
+
       const mapped = DIRECT_FORWARD_KEYS[e.code] ?? DIRECT_FORWARD_KEYS[e.key];
       if (mapped) {
         e.preventDefault();
@@ -573,6 +577,15 @@ export class LiveTouchKeyboardController {
 
     this.wrapEl.querySelector<HTMLButtonElement>('#mobile-text-close')?.addEventListener('click', (e) => {
       e.preventDefault();
+      this.close();
+    });
+
+    this.inputEl.addEventListener('blur', (e: FocusEvent) => {
+      if (!this.visible) return;
+      const related = e.relatedTarget as Node | null;
+      if (related && typeof this.wrapEl.contains === 'function' && this.wrapEl.contains(related)) {
+        return;
+      }
       this.close();
     });
   }

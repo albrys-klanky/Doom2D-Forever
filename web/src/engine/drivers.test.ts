@@ -861,10 +861,32 @@ describe('TouchGamepadOverlay Pointer & Layout Controls', () => {
     inputEl.dispatch('keydown', { code: 'Backquote', key: '`' });
     expect(keys.slice(-2)).toEqual([['Backquote', true], ['Backquote', false]]);
 
-    inputEl.dispatch('keydown', { code: 'Escape', key: 'Escape' });
+    // IME composition suppresses direct key forwarding until composition completes
+    const keysBeforeIme = keys.length;
+    inputEl.dispatch('compositionstart');
+    inputEl.dispatch('keydown', { code: 'Enter', key: 'Enter' });
+    expect(keys.length).toBe(keysBeforeIme);
+    inputEl.dispatch('compositionend');
+    inputEl.dispatch('keydown', { code: 'Enter', key: 'Enter', isComposing: true });
+    expect(keys.length).toBe(keysBeforeIme);
+
+    // Blur to a control inside wrapEl keeps the keyboard bar open
+    wrapEl.contains = (node: unknown) => node === tabBtn;
+    inputEl.dispatch('blur', { relatedTarget: tabBtn });
+    expect(kbd.isVisible()).toBe(true);
+
+    // Blur outside wrapEl closes the bar and notifies visibility change
+    inputEl.dispatch('blur', { relatedTarget: null });
     expect(kbd.isVisible()).toBe(false);
     expect(wrapEl.classList.contains('hidden')).toBe(true);
     expect(visEvents).toEqual([true, false]);
+
+    // Re-open and confirm Escape closes cleanly
+    kbd.open();
+    inputEl.dispatch('keydown', { code: 'Escape', key: 'Escape' });
+    expect(kbd.isVisible()).toBe(false);
+    expect(wrapEl.classList.contains('hidden')).toBe(true);
+    expect(visEvents).toEqual([true, false, true, false]);
   });
 
   it('centers Doom2DF pan=0.0 across both stereo channels and maps [-1, +1] symmetrically', async () => {

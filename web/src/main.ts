@@ -80,7 +80,10 @@ class Doom2DFApp {
   private lang: GameLang = (localStorage.getItem('d2df_lang') as GameLang) || 'Russian';
   private pixelScale: PixelScale = (localStorage.getItem('d2df_scale') as PixelScale) || 'auto';
   private touchMode: TouchMode = (localStorage.getItem('d2df_touch') as TouchMode) || 'auto';
-  private touchSize: TouchSize = (localStorage.getItem('d2df_touch_size') as TouchSize) || 'md';
+  private touchSize: TouchSize = (() => {
+    const raw = localStorage.getItem('d2df_touch_size');
+    return raw === 'sm' || raw === 'md' || raw === 'lg' ? raw : 'md';
+  })();
   private volume = Number(localStorage.getItem('d2df_vol') ?? '0.85');
   private muted = localStorage.getItem('d2df_muted') === '1';
 
@@ -696,7 +699,7 @@ class Doom2DFApp {
       return;
     }
 
-    this.mobileInputWrapEl.classList.add('hidden');
+    this.touchKeyboard?.close();
     this.runtime.setCaptured(false);
     this.overlayEl.classList.remove('hidden');
     const busy = status === 'loading-assets' || status === 'loading-wasm';
