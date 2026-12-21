@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Doom 2D Forever Web — Optional Zero-Dependency WebSocket Signaling Server
+ * Web-Doom2D-Forever — Optional Zero-Dependency WebSocket Signaling Server
  *
  * Lightweight RFC 6455 WebSocket room signaling relay for Stage 2 browser-to-browser
  * WebRTC P2P multiplayer. Relays ONLY SDP offers/answers and ICE candidates; game
@@ -351,7 +351,7 @@ export function createSignalingServer() {
       return;
     }
     res.writeHead(426, { 'Content-Type': 'text/plain; charset=utf-8' });
-    res.end('Doom 2D Forever WebRTC Signaling Server (WebSocket Upgrade Required)\n');
+    res.end('Web-Doom2D-Forever WebRTC Signaling Server (WebSocket Upgrade Required)\n');
   });
 
   server.on('upgrade', (req, socket, head) => {

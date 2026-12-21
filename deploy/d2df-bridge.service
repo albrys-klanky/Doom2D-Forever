@@ -1,5 +1,5 @@
 [Unit]
-Description=Doom 2D Forever Web Bridge Proxy (WebSocket/WebTransport <-> ENet UDP)
+Description=Web-Doom2D-Forever Bridge Proxy (WebSocket/WebTransport <-> ENet UDP)
 After=network-online.target
 Wants=network-online.target
 
@@ -7,7 +7,7 @@ Wants=network-online.target
 Type=simple
 User=d2df
 Group=d2df
-EnvironmentFile=-/etc/d2df-bridge.env
+EnvironmentFile=/etc/d2df-bridge.env
 ExecStart=/usr/local/bin/d2df-bridge
 Restart=on-failure
 RestartSec=3
@@ -18,6 +18,12 @@ PrivateTmp=true
 PrivateDevices=true
 RestrictSUIDSGID=true
 LockPersonality=true
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+ProtectKernelTunables=true
+ProtectControlGroups=true
+MemoryDenyWriteExecute=true
 
 [Install]
 WantedBy=multi-user.target

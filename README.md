@@ -1,4 +1,4 @@
-# Doom 2D Forever Web
+# Web-Doom2D-Forever
 
 WebAssembly port of **Doom 2D Forever** (default branch `web-master`, based on the stable upstream release commit), running directly in the browser via **WebAssembly (WASI + Asyncify) + WebGL2 + Web Audio API**, with offline PWA support, WebRTC P2P multiplayer, and crossplay with native servers via the `d2df-bridge` proxy.
 
@@ -29,7 +29,7 @@ The upstream Doom 2D Forever project is licensed under **GPLv3** (see [`COPYING`
 
 Pushing a `v*` tag triggers [`.github/workflows/wasm-release.yml`](.github/workflows/wasm-release.yml), which runs the full build and equivalence test suites and publishes a deterministic release archive:
 
-`doom2d-forever-web-<version>-linux-x86_64.tar.gz`
+`web-doom2d-forever-<version>-linux-x86_64.tar.gz`
 
 Archive contents:
 - `web/` — production static PWA assets (`index.html`, JS/CSS, Service Worker, `Doom2DF.wasm`, `DF-Assets`, built without `__d2dfTest`);
@@ -39,7 +39,11 @@ Archive contents:
 - `README-DEPLOY.md` — deployment instructions;
 - `COPYING` — GPLv3 license.
 
-Each release includes `SHA256SUMS` and a SLSA build provenance attestation (`actions/attest-build-provenance`).
+Each release includes `SHA256SUMS` and a SLSA build provenance attestation (`actions/attest-build-provenance`), verifiable with:
+
+```bash
+gh attestation verify web-doom2d-forever-<version>-linux-x86_64.tar.gz -R albrys-klanky/Web-Doom2D-Forever
+```
 
 Local packaging:
 
