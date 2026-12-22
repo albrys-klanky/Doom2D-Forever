@@ -4,7 +4,6 @@ import { registerSW } from 'virtual:pwa-register';
 import { clearCachedAssets } from '../wasi/idb';
 import {
   checkAndRefreshForSiteUpdate,
-  purgeAllSiteCaches,
   syncLocalBuildVersion,
 } from './siteUpdater';
 
@@ -19,24 +18,36 @@ export interface PwaUiRefs {
   iosModal: HTMLElement;
   iosModalClose: HTMLButtonElement;
   onNotify: (msg: string) => void;
+  isGameActive?: () => boolean;
 }
 
 export class PwaController {
+  public readonly cacheReady: Promise<void>;
   private refs: PwaUiRefs;
   private deferredPrompt: BeforeInstallPromptEvent | null = null;
   private isInstalled = false;
   private isIOS = false;
   private updateCheckInFlight = false;
-  private refreshingFromSw = false;
+  private pendingUpdateBuildId: string | null = null;
+  private notifiedDeferredBuildId: string | null = null;
 
   constructor(refs: PwaUiRefs) {
     this.refs = refs;
     this.detectEnvironment();
     this.bindEvents();
-    void this.initUpdates();
+    this.cacheReady = syncLocalBuildVersion({ clearAssetsCache: clearCachedAssets })
+      .then(() => undefined)
+      .catch(() => undefined);
+    void this.cacheReady.then(() => this.checkForSiteUpdate());
     this.registerServiceWorker();
     this.syncInstallButton();
     this.syncOnlineBanner();
+  }
+
+  public onEngineIdle(): void {
+    if (this.pendingUpdateBuildId) {
+      void this.checkForSiteUpdate();
+    }
   }
 
   private detectEnvironment(): void {
@@ -52,34 +63,30 @@ export class PwaController {
     this.isIOS = /iphone|ipad|ipod/.test(ua) || isIpadOs;
   }
 
-  private async initUpdates(): Promise<void> {
-    await syncLocalBuildVersion({ clearAssetsCache: clearCachedAssets });
-    await this.checkForSiteUpdate();
-  }
-
   private async checkForSiteUpdate(): Promise<void> {
     if (this.updateCheckInFlight) return;
     if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
     this.updateCheckInFlight = true;
     try {
-      await checkAndRefreshForSiteUpdate({
+      const result = await checkAndRefreshForSiteUpdate({
         clearAssetsCache: clearCachedAssets,
+        canReloadNow: () => !this.refs.isGameActive?.(),
+        onUpdateDeferred: (remoteBuildId) => {
+          this.pendingUpdateBuildId = remoteBuildId;
+          if (this.notifiedDeferredBuildId !== remoteBuildId) {
+            this.notifiedDeferredBuildId = remoteBuildId;
+            this.refs.onNotify('New version available — will refresh automatically when you exit the game');
+          }
+        },
         onBeforeReload: () => {
           this.refs.onNotify('New version deployed — reloading fresh site...');
         },
       });
+      if (result.updated || result.reason === 'up-to-date') {
+        this.pendingUpdateBuildId = null;
+      }
     } finally {
       this.updateCheckInFlight = false;
-    }
-  }
-
-  private async forceReloadFromSw(): Promise<void> {
-    if (this.refreshingFromSw) return;
-    this.refreshingFromSw = true;
-    this.refs.onNotify('New version ready — reloading fresh site...');
-    await purgeAllSiteCaches({ clearAssetsCache: clearCachedAssets });
-    if (typeof window !== 'undefined') {
-      window.location.reload();
     }
   }
 
@@ -94,7 +101,7 @@ export class PwaController {
         },
         onNeedRefresh: () => {
           if (hadController) {
-            void this.forceReloadFromSw();
+            void this.checkForSiteUpdate();
           }
         },
       });

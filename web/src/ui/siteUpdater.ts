@@ -30,6 +30,7 @@ export interface ServiceWorkerContainerLike {
 
 export interface PurgeSiteCachesDeps {
   caches?: CacheStorageLike | null;
+  cacheNameFilter?: (name: string) => boolean;
   serviceWorker?: ServiceWorkerContainerLike | null;
   clearAssetsCache?: () => Promise<void>;
 }
@@ -44,6 +45,8 @@ export interface SiteUpdateCheckOptions {
   localStorage?: StorageLike | null;
   clearAssetsCache?: () => Promise<void>;
   currentHref?: string;
+  canReloadNow?: () => boolean;
+  onUpdateDeferred?: (remoteBuildId: string) => void;
   reload?: (nextUrl: string) => void;
   onBeforeReload?: (remoteBuildId: string) => void;
   now?: () => number;
@@ -51,6 +54,7 @@ export interface SiteUpdateCheckOptions {
 
 export type SiteUpdateResult =
   | { updated: true; remoteBuildId: string }
+  | { updated: false; reason: 'deferred'; remoteBuildId: string }
   | { updated: false; reason: 'up-to-date' | 'already-reloaded' | 'unavailable' | 'dev-mode' };
 
 export function getCurrentBuildId(): string {
@@ -109,8 +113,9 @@ export async function purgeAllSiteCaches(deps: PurgeSiteCachesDeps = {}): Promis
   if (cacheStore && typeof cacheStore.keys === 'function') {
     try {
       const names = await cacheStore.keys();
+      const targetNames = deps.cacheNameFilter ? names.filter(deps.cacheNameFilter) : names;
       await Promise.all(
-        names.map(async (name) => {
+        targetNames.map(async (name) => {
           try {
             if (await cacheStore.delete(name)) deletedCaches++;
           } catch {
@@ -160,7 +165,8 @@ export async function purgeAllSiteCaches(deps: PurgeSiteCachesDeps = {}): Promis
 
 /**
  * When the browser directly loaded a newer HTML/JS bundle (bypassing a stale SW check),
- * wipe cached official assets from the previous build once while keeping user saves intact.
+ * wipe only app runtime caches (`d2df-*`) and cached official assets from the previous build
+ * while preserving Workbox's active precache (`workbox-precache-*`) and user saves.
  */
 export async function syncLocalBuildVersion(opts: {
   currentBuildId?: string;
@@ -184,6 +190,7 @@ export async function syncLocalBuildVersion(opts: {
     if (prev && prev !== currentBuildId) {
       await purgeAllSiteCaches({
         caches: opts.caches,
+        cacheNameFilter: (name) => name.startsWith('d2df-'),
         serviceWorker: null,
         clearAssetsCache: opts.clearAssetsCache,
       });
@@ -251,6 +258,11 @@ export async function checkAndRefreshForSiteUpdate(
     }
     stripCacheBustParam();
     return { updated: false, reason: 'up-to-date' };
+  }
+
+  if (opts.canReloadNow && !opts.canReloadNow()) {
+    opts.onUpdateDeferred?.(remoteBuildId);
+    return { updated: false, reason: 'deferred', remoteBuildId };
   }
 
   try {

@@ -72,8 +72,10 @@ class Doom2DFApp {
   private canvas!: HTMLCanvasElement;
   private runtime!: Doom2DFRuntime;
   private lobby!: NetworkLobbyController;
+  private pwa!: PwaController;
   private touchOverlay!: TouchGamepadOverlay;
   private touchKeyboard!: LiveTouchKeyboardController;
+  private engineStatus: EngineStatus = 'idle';
   private netRefreshTimer = 0;
 
   private langExplicit = localStorage.getItem('d2df_lang') !== null;
@@ -126,10 +128,12 @@ class Doom2DFApp {
     if (this.lobby.hasInviteRoom()) {
       this.openDrawer('network');
     }
-    void this.runtime.preloadAssets().catch((err: unknown) => {
-      const msg = err instanceof Error ? err.message : String(err);
-      this.updateStatus('error', msg);
-    });
+    void this.pwa.cacheReady
+      .then(() => this.runtime.preloadAssets())
+      .catch((err: unknown) => {
+        const msg = err instanceof Error ? err.message : String(err);
+        this.updateStatus('error', msg);
+      });
   }
 
   private renderShell(): void {
@@ -435,12 +439,13 @@ class Doom2DFApp {
   }
 
   private initPwaAndTouch(): void {
-    new PwaController({
+    this.pwa = new PwaController({
       installBtn: this.root.querySelector<HTMLButtonElement>('#btn-pwa-install')!,
       offlineBanner: this.root.querySelector<HTMLElement>('#offline-banner')!,
       iosModal: this.root.querySelector<HTMLElement>('#ios-install-modal')!,
       iosModalClose: this.root.querySelector<HTMLButtonElement>('#ios-install-close')!,
       onNotify: (msg) => this.showToast(msg),
+      isGameActive: () => this.engineStatus === 'running' || this.engineStatus === 'loading-wasm',
     });
 
     this.touchKeyboard = new LiveTouchKeyboardController(
@@ -697,6 +702,7 @@ class Doom2DFApp {
   }
 
   private updateStatus(status: EngineStatus, detail?: string): void {
+    this.engineStatus = status;
     this.touchOverlay?.setEngineRunning(status === 'running');
     if (status === 'running') {
       this.overlayEl.classList.add('hidden');
@@ -741,11 +747,16 @@ class Doom2DFApp {
       this.progressWrapEl.classList.add('hidden');
       this.playBtnEl.innerHTML = `${iconSvg(RotateCcw, 'w-4 h-4')}<span>Retry</span>`;
     }
+
+    if (status === 'idle' || status === 'stopped' || status === 'error') {
+      this.pwa?.onEngineIdle();
+    }
   }
 
   private async launchGame(): Promise<void> {
     this.logs = [];
     this.closeDrawer();
+    await this.pwa.cacheReady;
     await this.runtime.start({ lang: this.langExplicit ? this.lang : undefined });
   }
 

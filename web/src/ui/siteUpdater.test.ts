@@ -158,8 +158,13 @@ describe('siteUpdater (automatic full-site cache refresh on deploy)', () => {
     expect(reload).not.toHaveBeenCalled();
   });
 
-  it('purges stale caches when localStorage reveals a newer HTML buildId arrived directly', async () => {
-    const caches = makeFakeCaches(['d2df-assets-pack', 'd2df-wasm-engine']);
+  it('purges only d2df-* runtime caches and IDB assets when a newer HTML buildId arrived directly, keeping Workbox precache', async () => {
+    const caches = makeFakeCaches([
+      'workbox-precache-v2-https://example.github.io/',
+      'google-fonts-cache',
+      'd2df-assets-pack',
+      'd2df-wasm-engine',
+    ]);
     const ls = makeMemoryStorage();
     ls.setItem(LAST_BUILD_KEY, 'build-100');
     const clearAssetsCache = vi.fn(async () => {});
@@ -172,7 +177,10 @@ describe('siteUpdater (automatic full-site cache refresh on deploy)', () => {
     });
 
     expect(wiped).toBe(true);
-    expect(caches.store.size).toBe(0);
+    expect(caches.store.has('d2df-assets-pack')).toBe(false);
+    expect(caches.store.has('d2df-wasm-engine')).toBe(false);
+    expect(caches.store.has('workbox-precache-v2-https://example.github.io/')).toBe(true);
+    expect(caches.store.has('google-fonts-cache')).toBe(true);
     expect(clearAssetsCache).toHaveBeenCalledTimes(1);
     expect(ls.getItem(LAST_BUILD_KEY)).toBe('build-200');
 
@@ -222,8 +230,65 @@ describe('siteUpdater (automatic full-site cache refresh on deploy)', () => {
     expect(clearAssetsCache).toHaveBeenCalledTimes(1);
   });
 
-  it('configures VitePWA to never precache version.json and use NetworkFirst for doom2df.wasm', () => {
+  it('defers reload while an active game is running and refreshes once idle', async () => {
+    const caches = makeFakeCaches(['workbox-precache-v2', 'd2df-wasm-engine']);
+    const ss = makeMemoryStorage();
+    const ls = makeMemoryStorage();
+    const clearAssetsCache = vi.fn(async () => {});
+    const onUpdateDeferred = vi.fn();
+    const reload = vi.fn();
+    let gameActive = true;
+
+    const deferred = await checkAndRefreshForSiteUpdate({
+      currentBuildId: 'build-100',
+      fetchFn: (async () =>
+        new Response(JSON.stringify({ buildId: 'build-200' }), { status: 200 })) as unknown as typeof fetch,
+      caches,
+      serviceWorker: { getRegistrations: vi.fn(async () => []) },
+      sessionStorage: ss,
+      localStorage: ls,
+      clearAssetsCache,
+      canReloadNow: () => !gameActive,
+      onUpdateDeferred,
+      reload,
+    });
+
+    expect(deferred).toEqual({ updated: false, reason: 'deferred', remoteBuildId: 'build-200' });
+    expect(onUpdateDeferred).toHaveBeenCalledWith('build-200');
+    expect(caches.store.size).toBe(2);
+    expect(clearAssetsCache).not.toHaveBeenCalled();
+    expect(reload).not.toHaveBeenCalled();
+    expect(ss.getItem(RELOAD_GUARD_KEY)).toBeNull();
+
+    // Once game exits, the next check purges caches and reloads cleanly
+    gameActive = false;
+    const applied = await checkAndRefreshForSiteUpdate({
+      currentBuildId: 'build-100',
+      fetchFn: (async () =>
+        new Response(JSON.stringify({ buildId: 'build-200' }), { status: 200 })) as unknown as typeof fetch,
+      caches,
+      serviceWorker: { getRegistrations: vi.fn(async () => []) },
+      sessionStorage: ss,
+      localStorage: ls,
+      clearAssetsCache,
+      canReloadNow: () => !gameActive,
+      currentHref: 'https://example.github.io/Web-Doom2D-Forever/',
+      reload,
+    });
+
+    expect(applied).toEqual({ updated: true, remoteBuildId: 'build-200' });
+    expect(caches.store.size).toBe(0);
+    expect(clearAssetsCache).toHaveBeenCalledTimes(1);
+    expect(reload).toHaveBeenCalledWith(
+      `https://example.github.io/Web-Doom2D-Forever/?${CACHE_BUST_PARAM}=build-200`
+    );
+  });
+
+  it('configures VitePWA to never precache version.json, use NetworkFirst for doom2df.wasm, and emit dev buildId in serve mode', () => {
     const viteCfg = fs.readFileSync(path.resolve(__dirname, '../../vite.config.ts'), 'utf8');
+    expect(viteCfg).toContain('defineConfig(({ command }) =>');
+    expect(viteCfg).toContain("if (command === 'serve')");
+    expect(viteCfg).toContain("return 'dev'");
     expect(viteCfg).toContain('skipWaiting: true');
     expect(viteCfg).toContain('clientsClaim: true');
     expect(viteCfg).toContain('cleanupOutdatedCaches: true');

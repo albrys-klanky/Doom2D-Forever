@@ -174,6 +174,20 @@ class CdpPage {
     });
     await this.send('Page.enable');
     await this.send('Runtime.enable');
+    await this.send('Page.addScriptToEvaluateOnNewDocument', {
+      source: `(() => {
+        if (typeof ServiceWorkerRegistration !== 'undefined' && ServiceWorkerRegistration.prototype.unregister) {
+          const orig = ServiceWorkerRegistration.prototype.unregister;
+          ServiceWorkerRegistration.prototype.unregister = function (...args) {
+            try {
+              const prev = Number(sessionStorage.getItem('d2df_e2e_sw_unregistered') || '0');
+              sessionStorage.setItem('d2df_e2e_sw_unregistered', String(prev + 1));
+            } catch { /* ignore */ }
+            return orig.apply(this, args);
+          };
+        }
+      })();`,
+    });
   }
 
   send(method, params = {}) {
@@ -262,8 +276,13 @@ async function main() {
     await page.navigate(server.baseUrl);
     await page.waitFor('document.readyState === "complete"', 10000, 'initial load complete');
 
-    // Wait briefly for SW registration, then plant stale caches + official asset + user save
-    await sleep(1000);
+    // Wait for initial Service Worker registration so C2 verifies real SW unregistration
+    const initialSwRegs = await page.waitFor(
+      '(async () => (await navigator.serviceWorker.getRegistrations()).length)()',
+      10000,
+      'initial Service Worker registration'
+    );
+    assert.ok(initialSwRegs >= 1, `expected at least 1 SW registration before update, got ${initialSwRegs}`);
     await page.eval(`(async () => {
       const c1 = await caches.open('stale-shell-v0');
       await c1.put('/stale.js', new Response('old code'));
@@ -336,7 +355,8 @@ async function main() {
         };
         req.onerror = () => reject(req.error);
       });
-      return { href: location.href, cacheKeys, swRegs, guard, idbState };
+      const swUnregisteredCount = Number(sessionStorage.getItem('d2df_e2e_sw_unregistered') || '0');
+      return { href: location.href, cacheKeys, swRegs, swUnregisteredCount, guard, idbState };
     })()`);
 
     console.log('Post-refresh state:', JSON.stringify(state));
@@ -351,6 +371,12 @@ async function main() {
       ['/config/dfconfig.cfg'],
       'user saves in userdata must be preserved across site updates'
     );
+    assert.ok(
+      state.swUnregisteredCount >= 1,
+      `stale Service Worker registration must be unregistered before reload (got ${state.swUnregisteredCount})`
+    );
+    // Note: after reload, the fresh page re-registers sw.js, so state.swRegs may be 1 again.
+    assert.ok(state.swRegs <= 1, `expected at most 1 freshly registered SW after reload, got ${state.swRegs}`);
     assert.equal(state.guard, nextBuildId, 'sessionStorage reload guard must be set');
     assert.ok(state.href.includes(`_v=${nextBuildId}`), 'reload URL must carry cache-bust param');
 
