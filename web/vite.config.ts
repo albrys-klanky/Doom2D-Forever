@@ -1,6 +1,45 @@
+import { execSync } from 'node:child_process';
+import fs from 'node:fs';
 import { defineConfig, type Plugin } from 'vite';
 import tailwindcss from '@tailwindcss/vite';
 import { VitePWA } from 'vite-plugin-pwa';
+
+function readPackageVersion(): string {
+  try {
+    const pkg = JSON.parse(
+      fs.readFileSync(new URL('./package.json', import.meta.url), 'utf8')
+    ) as { version?: string };
+    return (pkg.version || '1.0.0').trim();
+  } catch {
+    return '1.0.0';
+  }
+}
+
+function normalizeVersionTag(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return 'v1.0.0';
+  return /^[0-9]/.test(trimmed) ? `v${trimmed}` : trimmed;
+}
+
+function resolveAppVersion(): string {
+  const envVer = (process.env.VITE_APP_VERSION || '').trim();
+  if (envVer) return normalizeVersionTag(envVer);
+  return normalizeVersionTag(readPackageVersion());
+}
+
+function resolveGitSha(): string {
+  const envSha = (process.env.VITE_GIT_SHA || process.env.GITHUB_SHA || '').trim();
+  if (envSha) return envSha;
+  try {
+    const sha = execSync('git rev-parse HEAD', { stdio: ['ignore', 'pipe', 'ignore'] })
+      .toString('utf8')
+      .trim();
+    if (sha) return sha;
+  } catch {
+    // Git metadata unavailable (e.g. tarball build)
+  }
+  return 'local';
+}
 
 function resolveBuildId(command: 'build' | 'serve'): string {
   if (command === 'serve') {
@@ -13,37 +52,50 @@ function resolveBuildId(command: 'build' | 'serve'): string {
   return rawBuildId.replace(/[^A-Za-z0-9._-]/g, '-');
 }
 
-function emitVersionJsonPlugin(buildId: string): Plugin {
+function emitVersionJsonPlugin(meta: {
+  version: string;
+  gitSha: string;
+  shortSha: string;
+  buildId: string;
+  builtAt: string;
+}): Plugin {
   return {
     name: 'd2df-emit-version-json',
     generateBundle() {
       this.emitFile({
         type: 'asset',
         fileName: 'version.json',
-        source: JSON.stringify(
-          {
-            buildId,
-            builtAt: new Date().toISOString(),
-          },
-          null,
-          2
-        ),
+        source: JSON.stringify(meta, null, 2),
       });
     },
   };
 }
 
 export default defineConfig(({ command }) => {
+  const appVersion = resolveAppVersion();
+  const gitSha = resolveGitSha();
+  const shortSha = /^[0-9a-f]{7,40}$/i.test(gitSha) ? gitSha.slice(0, 7) : gitSha;
   const buildId = resolveBuildId(command);
+  const builtAt = command === 'serve' ? 'dev' : new Date().toISOString();
+
   return {
     base: './',
     define: {
       __D2DF_ENABLE_TEST_HOOK__: JSON.stringify(process.env.VITE_ENABLE_TEST_HOOK === '1'),
+      __D2DF_APP_VERSION__: JSON.stringify(appVersion),
+      __D2DF_GIT_SHA__: JSON.stringify(gitSha),
       __D2DF_BUILD_ID__: JSON.stringify(buildId),
+      __D2DF_BUILT_AT__: JSON.stringify(builtAt),
     },
     plugins: [
       tailwindcss(),
-      emitVersionJsonPlugin(buildId),
+      emitVersionJsonPlugin({
+        version: appVersion,
+        gitSha,
+        shortSha,
+        buildId,
+        builtAt,
+      }),
       VitePWA({
         registerType: 'autoUpdate',
         includeAssets: ['icon.svg', 'apple-touch-icon.png', 'pwa-192x192.png', 'pwa-512x512.png', 'pwa-maskable-512x512.png'],

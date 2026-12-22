@@ -39,6 +39,7 @@ import {
   type TouchSize,
 } from './engine/touch';
 import { NetworkLobbyController } from './net/lobbyUi';
+import { resolveBuildAndBackendInfo } from './ui/buildInfo';
 import { PwaController } from './ui/pwa';
 import { getAllUserFiles, type UserFileRecord } from './wasi/idb';
 import { isDownloadedResourcePath } from './wasi/vfs';
@@ -118,6 +119,7 @@ class Doom2DFApp {
   private fsBtnEl!: HTMLButtonElement;
   private mobileInputWrapEl!: HTMLElement;
   private mobileInputEl!: HTMLInputElement;
+  private launchBuildInfoEl!: HTMLElement;
 
   constructor(root: HTMLElement) {
     this.root = root;
@@ -137,13 +139,14 @@ class Doom2DFApp {
   }
 
   private renderShell(): void {
+    const buildInfo = resolveBuildAndBackendInfo();
     this.root.innerHTML = `
       <header class="h-11 sm:h-[52px] shrink-0 bg-[#14181e] border-b border-[#242b35] px-2 sm:px-4 flex items-center justify-between gap-1.5 sm:gap-4 select-none z-20 overflow-hidden">
         <a id="repo-brand-link"
           href="https://github.com/albrys-klanky/Web-Doom2D-Forever"
           target="_blank"
           rel="noopener noreferrer"
-          title="Web Doom 2D Forever — GitHub Repository"
+          title="${escapeHtml(`Web Doom 2D Forever ${buildInfo.version} (${buildInfo.shortSha}) · ${buildInfo.compactSummary}`)}"
           class="flex items-center gap-2 sm:gap-3 min-w-0 group cursor-pointer">
           <div class="w-6 h-6 sm:w-7 sm:h-7 bg-[#e8482b] group-hover:bg-[#f0563a] transition-colors flex items-center justify-center shrink-0">
             <span class="font-display font-extrabold text-xs sm:text-sm tracking-tight text-[#0d0f12]">2D</span>
@@ -152,8 +155,8 @@ class Doom2DFApp {
             <h1 class="font-display font-bold text-xs sm:text-lg tracking-wide sm:tracking-wider uppercase text-[#f1f5f9] group-hover:text-white leading-none truncate transition-colors">
               WEB DOOM 2D FOREVER
             </h1>
-            <span class="hidden sm:inline-flex items-center gap-1 text-xs text-[#8e99a8] group-hover:text-[#cbd5e1] font-mono-code shrink-0 transition-colors">
-              <span>WASM</span>
+            <span id="header-build-badge" class="hidden sm:inline-flex items-center gap-1 text-xs text-[#8e99a8] group-hover:text-[#cbd5e1] font-mono-code shrink-0 transition-colors">
+              <span>${escapeHtml(buildInfo.version)} · ${escapeHtml(buildInfo.shortSha)}</span>
               ${iconSvg(ExternalLink, 'w-3 h-3')}
             </span>
           </div>
@@ -260,7 +263,9 @@ class Doom2DFApp {
               </button>
             </div>
 
-            <div class="mt-4 pt-4 border-t border-[#242b35] flex items-center justify-between text-xs text-[#8e99a8]">
+            <div id="launch-build-info" class="mt-4 border border-[#242b35] bg-[#0d0f12] p-3 space-y-2 text-[11px]"></div>
+
+            <div class="mt-3 pt-3 border-t border-[#242b35] flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-[11px] sm:text-xs text-[#8e99a8]">
               <span>Assets: open DF-Assets</span>
               <span class="font-mono-code">WASD / Arrows · Enter · Esc</span>
             </div>
@@ -353,9 +358,62 @@ class Doom2DFApp {
     this.fsBtnEl = this.root.querySelector<HTMLButtonElement>('#btn-fullscreen')!;
     this.mobileInputWrapEl = this.root.querySelector<HTMLElement>('#mobile-input-wrap')!;
     this.mobileInputEl = this.root.querySelector<HTMLInputElement>('#mobile-text-input')!;
+    this.launchBuildInfoEl = this.root.querySelector<HTMLElement>('#launch-build-info')!;
 
+    this.renderLaunchBuildInfo();
     this.bindHeaderEvents();
     this.syncToggleButtons();
+  }
+
+  private renderLaunchBuildInfo(): void {
+    const info = resolveBuildAndBackendInfo();
+    const shaHtml = info.commitUrl
+      ? `<a href="${escapeHtml(info.commitUrl)}" target="_blank" rel="noopener noreferrer"
+           title="${escapeHtml(`Commit ${info.gitSha}`)}"
+           class="inline-flex items-center gap-1 font-mono-code text-[#e2e8f0] hover:text-white underline decoration-[#475569] underline-offset-2">
+           <span>${escapeHtml(info.shortSha)}</span>
+           ${iconSvg(ExternalLink, 'w-3 h-3 text-[#8e99a8]')}
+         </a>`
+      : `<span class="font-mono-code text-[#e2e8f0]" title="${escapeHtml(info.gitSha)}">${escapeHtml(info.shortSha)}</span>`;
+
+    const overrideTag = info.isCustomBridge
+      ? `<span class="ml-1.5 px-1 py-0.5 bg-[#f5a623]/15 border border-[#f5a623]/40 text-[#fde68a] font-mono-code text-[10px]">CUSTOM</span>`
+      : '';
+
+    this.launchBuildInfoEl.innerHTML = `
+      <div class="flex items-center justify-between gap-2">
+        <div class="flex items-center gap-1.5 min-w-0 flex-wrap">
+          <span class="text-[#8e99a8] uppercase tracking-wider text-[10px] font-semibold">Build</span>
+          <span class="font-mono-code text-white font-semibold">${escapeHtml(info.version)}</span>
+          <span class="text-[#475569]">·</span>
+          ${shaHtml}
+        </div>
+        <button id="btn-open-build-details" type="button"
+          class="shrink-0 text-[11px] font-medium text-[#cbd5e1] hover:text-white underline decoration-[#475569] underline-offset-2 cursor-pointer">
+          Details
+        </button>
+      </div>
+      <div class="border-t border-[#1e242d] pt-2 space-y-1.5 text-[11px] leading-snug">
+        <div class="flex items-baseline justify-between gap-3">
+          <span class="text-[#8e99a8] shrink-0">Backend</span>
+          <span class="text-[#f1f5f9] font-medium text-right break-words min-w-0">${escapeHtml(info.backendStack)}${overrideTag}</span>
+        </div>
+        <div class="flex items-baseline justify-between gap-3">
+          <span class="text-[#8e99a8] shrink-0">Proxy</span>
+          <span class="font-mono-code text-[#cbd5e1] text-right break-all min-w-0" title="${escapeHtml(info.bridgeUrl || 'Not configured')}">${escapeHtml(info.bridgeUrl || 'Not configured')}</span>
+        </div>
+        <div class="flex items-baseline justify-between gap-3">
+          <span class="text-[#8e99a8] shrink-0">Hybrid</span>
+          <span class="text-[#94a3b8] text-right break-words min-w-0">${escapeHtml(info.hybridServerDetails)}</span>
+        </div>
+      </div>
+    `;
+
+    this.launchBuildInfoEl
+      .querySelector('#btn-open-build-details')
+      ?.addEventListener('click', () => {
+        this.openDrawer('controls', 'build-backend-info');
+      });
   }
 
   private initRuntime(): void {
@@ -621,14 +679,21 @@ class Doom2DFApp {
     });
   }
 
-  private openDrawer(tab: DrawerTab): void {
+  private openDrawer(tab: DrawerTab, focusSectionId?: string): void {
     this.drawerTab = tab;
     this.drawerOpen = true;
     this.runtime.setCaptured(false);
     this.touchOverlay?.setDrawerOpen(true);
     this.drawerEl.classList.remove('translate-x-full');
     this.syncDrawerTabs();
-    void this.refreshUserFiles().then(() => this.renderDrawerContent());
+    void this.refreshUserFiles().then(() => {
+      this.renderDrawerContent();
+      if (focusSectionId) {
+        this.drawerBodyEl
+          .querySelector<HTMLElement>(`#${focusSectionId}`)
+          ?.scrollIntoView({ block: 'start' });
+      }
+    });
     this.syncNetRefreshTimer();
   }
 
@@ -637,6 +702,7 @@ class Doom2DFApp {
     this.drawerEl.classList.add('translate-x-full');
     this.runtime.setCaptured(true);
     this.touchOverlay?.setDrawerOpen(false);
+    this.renderLaunchBuildInfo();
     this.canvas.focus();
     this.syncNetRefreshTimer();
   }
@@ -1110,6 +1176,7 @@ class Doom2DFApp {
     if (volSlider) volSlider.value = '85';
     this.muteBtnEl.innerHTML = iconSvg(Volume2, 'w-4 h-4');
     this.lobby.resetToDefaults();
+    this.renderLaunchBuildInfo();
     this.syncToggleButtons();
     await this.refreshUserFiles();
     this.updateStatus('idle');
@@ -1118,6 +1185,16 @@ class Doom2DFApp {
   }
 
   private renderControlsTab(): void {
+    const buildInfo = resolveBuildAndBackendInfo();
+    const shaCell = buildInfo.commitUrl
+      ? `<a href="${escapeHtml(buildInfo.commitUrl)}" target="_blank" rel="noopener noreferrer"
+           title="${escapeHtml(buildInfo.gitSha)}"
+           class="inline-flex items-center gap-1 font-mono-code text-white hover:text-[#e8482b] underline decoration-[#475569] underline-offset-2">
+           <span>${escapeHtml(buildInfo.shortSha)}</span>
+           ${iconSvg(ExternalLink, 'w-3 h-3')}
+         </a>`
+      : `<span class="font-mono-code text-white" title="${escapeHtml(buildInfo.gitSha)}">${escapeHtml(buildInfo.shortSha)}</span>`;
+
     this.drawerBodyEl.innerHTML = `
       <section class="space-y-2">
         <h3 class="text-xs font-semibold uppercase tracking-wider text-[#94a3b8]">Default Controls</h3>
@@ -1178,6 +1255,54 @@ class Doom2DFApp {
                </button>`
             : ''
         }
+      </section>
+
+      <section id="build-backend-info" class="space-y-2 pt-2 border-t border-[#242b35]">
+        <h3 class="text-xs font-semibold uppercase tracking-wider text-[#94a3b8]">Build &amp; Backend Configuration</h3>
+        <div class="border border-[#242b35] bg-[#0d0f12] divide-y divide-[#1e242d] text-xs">
+          <div class="px-3 py-2 flex items-center justify-between gap-2">
+            <span class="text-[#94a3b8] shrink-0">Version</span>
+            <span class="font-mono-code text-white">${escapeHtml(buildInfo.version)}</span>
+          </div>
+          <div class="px-3 py-2 flex items-center justify-between gap-2">
+            <span class="text-[#94a3b8] shrink-0">Commit SHA</span>
+            ${shaCell}
+          </div>
+          <div class="px-3 py-2 flex items-center justify-between gap-2">
+            <span class="text-[#94a3b8] shrink-0">Build ID</span>
+            <span class="font-mono-code text-[#cbd5e1] truncate" title="${escapeHtml(`Built at ${buildInfo.builtAt}`)}">${escapeHtml(buildInfo.buildId)}</span>
+          </div>
+          <div class="px-3 py-2 space-y-0.5">
+            <div class="text-[#94a3b8]">Backend Stack</div>
+            <div class="text-white font-medium break-words">${escapeHtml(buildInfo.backendStack)}</div>
+          </div>
+          <div class="px-3 py-2 space-y-0.5">
+            <div class="flex items-center justify-between gap-2">
+              <span class="text-[#94a3b8]">Crossplay Proxy</span>
+              <span class="font-mono-code text-[10px] ${buildInfo.isCustomBridge ? 'text-[#fde68a]' : 'text-[#8e99a8]'}">
+                ${buildInfo.isCustomBridge ? 'custom override' : buildInfo.bridgeUrl ? 'default' : 'none'}
+              </span>
+            </div>
+            <div class="font-mono-code text-[11px] text-[#e2e8f0] break-all">${escapeHtml(buildInfo.bridgeUrl || 'Not configured')}</div>
+          </div>
+          <div class="px-3 py-2 space-y-0.5">
+            <div class="flex items-center justify-between gap-2">
+              <span class="text-[#94a3b8]">Signaling Server</span>
+              <span class="font-mono-code text-[10px] ${buildInfo.isCustomSignaling ? 'text-[#fde68a]' : 'text-[#8e99a8]'}">
+                ${buildInfo.isCustomSignaling ? 'custom override' : buildInfo.signalingUrl ? 'default' : 'none'}
+              </span>
+            </div>
+            <div class="font-mono-code text-[11px] text-[#e2e8f0] break-all">${escapeHtml(buildInfo.signalingUrl || 'Not configured')}</div>
+          </div>
+          <div class="px-3 py-2 space-y-0.5">
+            <div class="text-[#94a3b8]">Egress / WARP</div>
+            <div class="text-[#cbd5e1] leading-relaxed break-words">${escapeHtml(buildInfo.warpDetails)}</div>
+          </div>
+          <div class="px-3 py-2 space-y-0.5">
+            <div class="text-[#94a3b8]">Hybrid Server</div>
+            <div class="text-[#cbd5e1] leading-relaxed break-words">${escapeHtml(buildInfo.hybridServerDetails)}</div>
+          </div>
+        </div>
       </section>
 
       <section class="space-y-2 pt-2 border-t border-[#242b35]">

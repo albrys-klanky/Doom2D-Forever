@@ -50,9 +50,14 @@ jobs:
         env:
           NODE_ENV: production
           VITE_ENABLE_TEST_HOOK: "0"
+          VITE_APP_VERSION: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
+          VITE_GIT_SHA: "${{ github.sha }}"
           VITE_BUILD_ID: "${{ github.sha }}-${{ github.run_id }}"
           VITE_DEFAULT_SIGNALING_URL: ${{ vars.D2DF_DEFAULT_SIGNALING_URL || 'wss://87-120-193-90.sslip.io/signal' }}
           VITE_DEFAULT_BRIDGE_URL: ${{ vars.D2DF_DEFAULT_BRIDGE_URL || 'wss://87-120-193-90.sslip.io/bridge' }}
+          VITE_BACKEND_STACK: ${{ vars.D2DF_BACKEND_STACK || 'd2df-bridge Proxy + Cloudflare WARP + Hybrid Server' }}
+          VITE_BACKEND_WARP_INFO: ${{ vars.D2DF_BACKEND_WARP_INFO || 'Cloudflare WARP (u-sing-box + nftables killswitch for bridge egress; hybrid server bypasses WARP)' }}
+          VITE_BACKEND_HYBRID_SERVER: ${{ vars.D2DF_BACKEND_HYBRID_SERVER || 'Web-Doom2D-Forever Hybrid DM · 87.120.193.90:25666 (Native UDP + Web Bridge loopback)' }}
         run: |
           npm --prefix web run build
           touch web/dist/.nojekyll
