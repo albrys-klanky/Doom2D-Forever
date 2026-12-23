@@ -1,6 +1,7 @@
 import { Copy, Globe, Link, Network, Play, Plus, Radio, Unplug } from 'lucide';
 import { createElement } from 'lucide';
 import type { Doom2DFRuntime, NetGameMode } from '../engine/runtime';
+import { resolveBuildAndBackendInfo } from '../ui/buildInfo';
 import type { UserFileRecord } from '../wasi/idb';
 import {
   isWebTransportSupported,
@@ -215,6 +216,46 @@ export class NetworkLobbyController {
     }
   }
 
+  private renderBackendContextHtml(): string {
+    const info = resolveBuildAndBackendInfo();
+    const bridgeBadge = info.isCustomBridge
+      ? `<span class="font-mono-code text-[10px] text-[#fde68a]">custom override</span>`
+      : info.bridgeUrl
+        ? `<span class="font-mono-code text-[10px] text-[#8e99a8]">default</span>`
+        : `<span class="font-mono-code text-[10px] text-[#64748b]">unconfigured</span>`;
+
+    return `
+      <div class="flex items-center justify-between gap-2">
+        <h3 class="text-xs font-semibold uppercase tracking-wider text-[#94a3b8]">Backend Context</h3>
+        <span class="font-mono-code text-[10px] text-[#8e99a8]">${escapeHtml(info.version)} · ${escapeHtml(info.shortSha)}</span>
+      </div>
+      <div class="border border-[#242b35] bg-[#0d0f12] divide-y divide-[#1e242d] text-[11px]">
+        <div class="px-2.5 py-1.5 space-y-0.5">
+          <div class="flex items-center justify-between gap-2">
+            <span class="text-[#8e99a8]">Stack</span>
+            ${bridgeBadge}
+          </div>
+          <div class="text-[#f1f5f9] font-medium break-words">${escapeHtml(info.backendStack)}</div>
+        </div>
+        <div class="px-2.5 py-1.5 space-y-0.5">
+          <div class="text-[#8e99a8]">Egress / WARP</div>
+          <div class="text-[#cbd5e1] leading-snug break-words">${escapeHtml(info.warpDetails)}</div>
+        </div>
+        <div class="px-2.5 py-1.5 space-y-0.5">
+          <div class="text-[#8e99a8]">Hybrid Server</div>
+          <div class="text-[#cbd5e1] leading-snug break-words">${escapeHtml(info.hybridServerDetails)}</div>
+        </div>
+      </div>
+    `;
+  }
+
+  private refreshBackendContext(container: HTMLElement): void {
+    const el = container.querySelector<HTMLElement>('#net-backend-context');
+    if (el) {
+      el.innerHTML = this.renderBackendContextHtml();
+    }
+  }
+
   render(container: HTMLElement): void {
     const snap = this.lastSnapshot;
     const bsnap = this.lastBridgeSnapshot;
@@ -293,6 +334,10 @@ export class NetworkLobbyController {
               ? this.renderBridgeProxyFormHtml()
               : this.renderIdleFormsHtml(wads)
       }
+
+      <section id="net-backend-context" class="border-t border-[#242b35] pt-3 space-y-2">
+        ${this.renderBackendContextHtml()}
+      </section>
 
       ${
         this.activeMode !== 'bridge'
@@ -742,6 +787,7 @@ export class NetworkLobbyController {
       this.signalingUrl = sigInput.value.trim();
       this.ignoredSigWarning = '';
       localStorage.setItem('d2df_sig_url', this.signalingUrl);
+      this.refreshBackendContext(container);
     });
 
     const bridgeUrlIn = container.querySelector<HTMLInputElement>('#net-bridge-url');
@@ -749,6 +795,7 @@ export class NetworkLobbyController {
       this.bridgeUrl = bridgeUrlIn.value.trim();
       localStorage.setItem('d2df_bridge_url', this.bridgeUrl);
       this.runtime.getAutoProxy().setBridgeUrl(this.bridgeUrl);
+      this.refreshBackendContext(container);
     });
 
     const bridgeTargetIn = container.querySelector<HTMLInputElement>('#net-bridge-target');
