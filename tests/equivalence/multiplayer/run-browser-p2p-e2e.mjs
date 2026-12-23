@@ -503,7 +503,7 @@ async function main() {
   } finally {
     if (sigServer) await sigServer.close();
     if (webServer) await webServer.close();
-    fs.rmSync(tmpBase, { recursive: true, force: true });
+    fs.rmSync(tmpBase, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
   }
 }
 
