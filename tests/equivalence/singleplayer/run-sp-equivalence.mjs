@@ -125,6 +125,7 @@ async function main() {
     copyAssetsIntoSandbox(wasmDir);
 
     const scriptLines = [
+      'p1_name "EquivTester"',
       'sv_public 0',
       'sv_name "\u0422\u0435\u0441\u0442\u043e\u0432\u044b\u0439 \u0441\u0435\u0440\u0432\u0435\u0440 D2DF"',
       'g_gamemode COOP',
@@ -232,6 +233,7 @@ async function main() {
     }
     assert.equal(wasmCfg.get('sv_public'), '0', 'Expected sv_public 0 in persisted config');
     assert.equal(wasmCfg.get('g_gamemode'), 'COOP', 'Expected g_gamemode COOP in persisted config');
+    assert.equal(wasmCfg.get('p1_name'), 'EquivTester', 'Expected p1_name EquivTester in persisted config');
     assert.match(wasmCfg.get('sv_name') || '', /\u0422\u0435\u0441\u0442\u043e\u0432\u044b\u0439 \u0441\u0435\u0440\u0432\u0435\u0440 D2DF/, 'Expected CP1251 sv_name in persisted config');
     console.log(`PASS [SP4]: Config persistence & settings parity verified (Native=${path.basename(natCfgPath)} ${natCfgText.length}B, WASM=${path.basename(wasmCfgPath)} ${wasmCfgText.length}B)`);
 
