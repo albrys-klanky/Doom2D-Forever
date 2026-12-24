@@ -836,9 +836,11 @@ class UxBrowser {
     }
     await stopChildGracefully(this.proc);
     try {
-      fs.rmSync(this.userDataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
-    } catch {
-      /* ignore transient Chrome child lock during temp dir cleanup */
+      fs.rmSync(this.userDataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+    } catch (err) {
+      console.warn(
+        `[cleanup] Failed to remove ${this.userDataDir}: ${err instanceof Error ? err.message : String(err)}`
+      );
     }
   }
 }

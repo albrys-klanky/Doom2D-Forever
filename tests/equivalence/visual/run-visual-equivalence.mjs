@@ -928,7 +928,11 @@ async function main() {
     console.log('ALL VISUAL / SCREENSHOT EQUIVALENCE TESTS PASSED (V1-V8)');
   } finally {
     await webServer.close();
-    fs.rmSync(tmpBase, { recursive: true, force: true });
+    try {
+      fs.rmSync(tmpBase, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+    } catch (err) {
+      console.warn(`[cleanup] Failed to remove ${tmpBase}: ${err instanceof Error ? err.message : String(err)}`);
+    }
   }
 }
 

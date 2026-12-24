@@ -266,7 +266,11 @@ async function main() {
 
     console.log('ALL SINGLE-PLAYER EQUIVALENCE TESTS PASSED (SP1-SP5)');
   } finally {
-    fs.rmSync(tmpBase, { recursive: true, force: true });
+    try {
+      fs.rmSync(tmpBase, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+    } catch (err) {
+      console.warn(`[cleanup] Failed to remove ${tmpBase}: ${err instanceof Error ? err.message : String(err)}`);
+    }
   }
 }
 
