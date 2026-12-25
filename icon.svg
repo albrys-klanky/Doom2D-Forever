@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <rect width="512" height="512" fill="#0d0f12" />
+  <rect x="28" y="28" width="456" height="456" fill="#14181e" stroke="#242b35" stroke-width="12" />
+  <rect x="64" y="64" width="384" height="384" fill="#e8482b" />
+  <rect x="84" y="84" width="344" height="344" fill="none" stroke="#0d0f12" stroke-width="10" />
+  <!-- Crisp geometric "2D" emblem -->
+  <path
+    d="M126 176 H230 V252 H166 V296 H230 V336 H126 V228 H190 V208 H126 Z"
+    fill="#0d0f12"
+  />
+  <path
+    d="M262 176 H344 L386 218 V294 L344 336 H262 Z M302 214 V298 H332 L346 284 V228 L332 214 Z"
+    fill="#0d0f12"
+  />
+</svg>

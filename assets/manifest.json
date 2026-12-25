@@ -1,0 +1,54 @@
+{
+  "version": 1,
+  "source": "https://github.com/Doom2D/DF-Assets.git",
+  "totalBytes": 14999273,
+  "files": [
+    {
+      "vfsPath": "/data/game.pk3",
+      "url": "data/game.pk3",
+      "size": 9159171,
+      "sha256": "ffbf1a1629eafb1f",
+      "entries": 588
+    },
+    {
+      "vfsPath": "/data/models/doomer.pk3",
+      "url": "data/models/doomer.pk3",
+      "size": 243773,
+      "sha256": "a548c04d6913557f",
+      "entries": 38
+    },
+    {
+      "vfsPath": "/wads/standart.pk3",
+      "url": "wads/standart.pk3",
+      "size": 5077548,
+      "sha256": "9d3f79179714603c",
+      "entries": 619
+    },
+    {
+      "vfsPath": "/wads/shrshade.pk3",
+      "url": "wads/shrshade.pk3",
+      "size": 32856,
+      "sha256": "849aaec2c39df1eb",
+      "entries": 141
+    },
+    {
+      "vfsPath": "/maps/megawads/doom2d.pk3",
+      "url": "maps/megawads/doom2d.pk3",
+      "size": 482192,
+      "sha256": "b53c7e28590441ad",
+      "entries": 31
+    },
+    {
+      "vfsPath": "/data/botlist.txt",
+      "url": "data/botlist.txt",
+      "size": 2125,
+      "sha256": "809df85d3798a3ff"
+    },
+    {
+      "vfsPath": "/data/botnames.txt",
+      "url": "data/botnames.txt",
+      "size": 1608,
+      "sha256": "7e5488764aa6350a"
+    }
+  ]
+}
