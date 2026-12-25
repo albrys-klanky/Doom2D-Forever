@@ -503,7 +503,11 @@ async function main() {
   } finally {
     if (sigServer) await sigServer.close();
     if (webServer) await webServer.close();
-    fs.rmSync(tmpBase, { recursive: true, force: true });
+    try {
+      fs.rmSync(tmpBase, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+    } catch (err) {
+      console.warn(`[cleanup] Failed to remove ${tmpBase}: ${err instanceof Error ? err.message : String(err)}`);
+    }
   }
 }
 
